@@ -109,6 +109,7 @@
     <string name="guide_shizuku_unavailable_title">Shizuku not ready</string>
     <string name="guide_shizuku_unavailable_body">The Shizuku binder didn\'t respond within 5 s. Make sure Shizuku Manager is running and the permission is granted, then retry.</string>
     <string name="guide_daemon_launch_timeout_body">The monitor daemon didn\'t finish starting within 5 s. Retry, or switch to Basic Mode.</string>
+    <string name="daemon_rejected_body">The monitor daemon refused this app: %1$s\n\nThe daemon only trusts an app signed with the same key it was built for. Install a consistent build (don\'t mix debug and release builds), then retry; in ADB mode re-run the launch command from this build.</string>
 
     <!-- Navigation titles -->
     <string name="nav_back">Back</string>

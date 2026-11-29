@@ -88,6 +88,8 @@ private enum class LaunchFailureKind {
     RootNotAvailable,
     ShizukuNotReady,
     DaemonLaunchTimeout,
+    /** The daemon is up but refuses this app (uid / signing certificate). */
+    DaemonRejected,
     Generic,
 }
 
@@ -114,6 +116,7 @@ fun PermissionGuideScreen(
     var shizukuResult by remember { mutableStateOf(ShizukuVariantDetector.Result()) }
     var waitingForShizuku by remember { mutableStateOf(false) }
     var lastFailure by remember { mutableStateOf(LaunchFailureKind.Generic) }
+    var rejectionReason by remember { mutableStateOf("") }
 
     // Start parallel detection immediately on first composition
     LaunchedEffect(Unit) {
@@ -222,7 +225,13 @@ fun PermissionGuideScreen(
             if (ok) {
                 onModeSelected(mode)
             } else {
-                lastFailure = LaunchFailureKind.DaemonLaunchTimeout
+                val rejected = monitorLauncher.lastRejectionReason
+                if (rejected != null) {
+                    rejectionReason = rejected
+                    lastFailure = LaunchFailureKind.DaemonRejected
+                } else {
+                    lastFailure = LaunchFailureKind.DaemonLaunchTimeout
+                }
                 guideState = GuideState.DAEMON_FAILED
             }
         }
@@ -250,6 +259,7 @@ fun PermissionGuideScreen(
         GuideState.LAUNCHING_DAEMON -> LaunchProgressDialog(R.string.daemon_launching)
         GuideState.DAEMON_FAILED -> LaunchFailureDialog(
             kind = lastFailure,
+            rejectionReason = rejectionReason,
             onRetry = {
                 // Re-enter the same stage we failed at — RootNotAvailable
                 // re-triggers the libsu grant dialog, ShizukuNotReady
@@ -701,6 +711,7 @@ private fun LaunchProgressDialog(stepResId: Int) {
 @Composable
 private fun LaunchFailureDialog(
     kind: LaunchFailureKind,
+    rejectionReason: String,
     onRetry: () -> Unit,
     onFallbackBasic: () -> Unit,
 ) {
@@ -710,11 +721,12 @@ private fun LaunchFailureDialog(
         LaunchFailureKind.ShizukuNotReady -> R.string.guide_shizuku_unavailable_title
         else -> R.string.daemon_launch_failed
     }
-    val bodyRes = when (kind) {
-        LaunchFailureKind.RootNotAvailable -> R.string.guide_root_unavailable_body
-        LaunchFailureKind.ShizukuNotReady -> R.string.guide_shizuku_unavailable_body
-        LaunchFailureKind.DaemonLaunchTimeout -> R.string.guide_daemon_launch_timeout_body
-        LaunchFailureKind.Generic -> R.string.guide_daemon_launch_timeout_body
+    val body = when (kind) {
+        LaunchFailureKind.RootNotAvailable -> stringResource(R.string.guide_root_unavailable_body)
+        LaunchFailureKind.ShizukuNotReady -> stringResource(R.string.guide_shizuku_unavailable_body)
+        LaunchFailureKind.DaemonLaunchTimeout -> stringResource(R.string.guide_daemon_launch_timeout_body)
+        LaunchFailureKind.DaemonRejected -> stringResource(R.string.daemon_rejected_body, rejectionReason)
+        LaunchFailureKind.Generic -> stringResource(R.string.guide_daemon_launch_timeout_body)
     }
     AlertDialog(
         onDismissRequest = {},
@@ -732,7 +744,7 @@ private fun LaunchFailureDialog(
             Text(text = stringResource(titleRes), textAlign = TextAlign.Center)
         },
         text = {
-            Text(text = stringResource(bodyRes))
+            Text(text = body)
         },
     )
 }

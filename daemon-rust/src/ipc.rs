@@ -8,19 +8,22 @@
 //!
 //!   [u32 BE payload_len] [payload_len bytes UTF-8 JSON]
 //!
-//! Mutual auth — 4-message HMAC-SHA256 handshake before any data flows:
+//! Access control happens at `accept()`: the kernel-reported uid of the
+//! client socket must be root, the daemon's own uid, or the OpenMonitor app
+//! id after its installed APK passed the signing-certificate check (see
+//! [`crate::auth`] / [`crate::peer_uid`]). There is no shared secret.
 //!
-//!   1. C → S    { "cmd": "hello",
-//!                 "proto_version": 6,
-//!                 "client_nonce": "<32B hex>" }
-//!   2. S → C    { "type": "server_hello",
-//!                 "proto_version": 6,
-//!                 "server_nonce": "<32B hex>",
-//!                 "server_proof": "<HMAC(K, b'S2C\\0' || cn || sn) hex>" }
-//!   3. C → S    { "cmd": "auth_response",
-//!                 "client_proof": "<HMAC(K, b'C2S\\0' || cn || sn) hex>" }
-//!   4. S → C    { "type": "auth_ok", ...daemon_info... }
-//!         or    { "type": "auth_fail", "reason": "..." } + close()
+//! Hello — protocol-version agreement before any data flows:
+//!
+//!   1. C → S    { "cmd": "hello", "proto_version": 7 }
+//!   2. S → C    { "type": "auth_ok", "version": 7, ...daemon_info... }
+//!         or    { "type": "auth_fail", "code": "...", "reason": "...",
+//!                 "daemon_version": "...", "git_commit": "..." } + close()
+//!
+//! `code` is `"rejected"` when the peer's uid / app signature is not
+//! trusted — sent straight after `accept()`, without waiting for `hello` —
+//! or `"protocol"` when `hello` is missing, malformed or for another
+//! protocol version (stale app or daemon: kill-and-respawn fixes it).
 //!
 //! After `auth_ok` the client may send the same command set as v5:
 //!
@@ -42,7 +45,7 @@
 //! `response`, `error`.
 
 use std::io::{self, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -50,7 +53,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::auth::{compute_proof, verify_proof, AuthConfig, ROLE_C2S, ROLE_S2C};
+use crate::auth::{AuthConfig, FAIL_PROTOCOL, FAIL_REJECTED};
 use crate::battery::BatteryController;
 use crate::diag::json as diag_json;
 use crate::diag::session::{DiagIndication, DiagSession};
@@ -183,7 +186,8 @@ fn handle_diag_query_dispatch(service: &str, message: &str) -> Result<serde_json
     })
 }
 
-pub const PROTOCOL_VERSION: u32 = 6;
+/// v7: `hello` carries only the version (no HMAC); `auth_fail` has a `code`.
+pub const PROTOCOL_VERSION: u32 = 7;
 
 /// TCP port the daemon binds (`127.0.0.1`). Singleton-guarded by EADDRINUSE.
 pub const TCP_PORT: u16 = 9876;
@@ -203,19 +207,24 @@ pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
 pub const MIN_SUBSCRIBE_INTERVAL_MS: u32 = 100;
 pub const DEFAULT_SUBSCRIBE_INTERVAL_MS: u32 = 500;
 
-/// Absolute deadline for the whole handshake (not per read), so a peer that
+/// Absolute deadline for the hello exchange (not per read), so a peer that
 /// trickles one byte at a time can't hold a worker thread indefinitely.
-/// Loopback should complete the 2-RTT exchange in milliseconds.
+/// Loopback should complete the 1-RTT exchange in milliseconds.
 const HANDSHAKE_TIMEOUT_MS: u64 = 3_000;
 
-/// `hello` / `auth_response` are both < 200 bytes; don't let an
-/// unauthenticated peer make us allocate a full [`MAX_FRAME_BYTES`].
+/// `hello` is < 100 bytes; don't let a peer that hasn't said hello yet make
+/// us allocate a full [`MAX_FRAME_BYTES`].
 const HANDSHAKE_MAX_FRAME_BYTES: usize = 1024;
 
-/// Cap on connections still in the handshake. Each slot frees within
-/// [`HANDSHAKE_TIMEOUT_MS`], so a flood can delay the real app by at most
-/// that long instead of exhausting threads. Authenticated sessions don't count.
+/// Cap on connections still in the hello exchange or being rejected. Each
+/// slot frees within [`HANDSHAKE_TIMEOUT_MS`], so a flood can delay the real
+/// app by at most that long instead of exhausting threads. Established
+/// sessions don't count.
 const MAX_PENDING_HANDSHAKES: usize = 16;
+
+/// How long a rejected peer gets to read its `auth_fail` and hang up before
+/// we close (see [`reject`]).
+const REJECT_LINGER_MS: u64 = 1_000;
 
 /// After auth a stalled reader (e.g. a frozen cached app) must not block the
 /// connection thread forever in `write_all` while push queues keep growing.
@@ -233,10 +242,10 @@ pub fn serve(
     watchdog: Watchdog,
     exit_flag: Arc<AtomicBool>,
 ) -> io::Result<()> {
-    if auth_cfg.is_sentinel() {
+    if auth_cfg.is_unconfigured() {
         log::error!(
-            "ipc: handshake key is sentinel zero — daemon was built without \
-             OPENMONITOR_HANDSHAKE_KEY. Every connection will be rejected."
+            "ipc: !!! no expected app signer compiled in (OPENMONITOR_SIGNER_SHA256 unset) — \
+             the app will be rejected; only uid 0 / the daemon's own uid can connect"
         );
     }
 
@@ -244,39 +253,38 @@ pub fn serve(
     let listener = TcpListener::bind(&addr)?;
     listener.set_nonblocking(true)?;
     log::info!(
-        "ipc: listening on {addr} (auth: hmac {})",
-        if auth_cfg.is_sentinel() { "sentinel-deny-all" } else { "enforced" },
+        "ipc: listening on {addr} (auth: peer uid + app signer {})",
+        if auth_cfg.is_unconfigured() { "UNCONFIGURED, app denied" } else { "enforced" },
     );
 
     let next_conn_id = Arc::new(AtomicU64::new(1));
     let pending_handshakes = Arc::new(AtomicUsize::new(0));
-    let mut peer_policy = PeerPolicy::new();
+    let mut peer_policy = PeerPolicy::new(auth_cfg.expected_signers);
 
     while !exit_flag.load(Ordering::Acquire) {
         match listener.accept() {
             Ok((stream, addr)) => {
                 let id = next_conn_id.fetch_add(1, Ordering::Relaxed);
                 log::info!("conn#{id}: accepted from {addr}");
-                // Primary access control: the kernel-reported owner of the
-                // client socket. The HMAC key ships in the APK, so on its own
-                // it can't keep other apps out (see crate::peer_uid).
+                // Access control: the kernel-reported owner of the client
+                // socket, checked against the signature-verified app id
+                // (see crate::peer_uid / crate::auth).
                 let uid = stream
                     .local_addr()
                     .ok()
                     .and_then(|local| peer_uid::peer_uid(addr, local));
-                match uid {
-                    Some(uid) if peer_policy.allows(uid) => {}
-                    Some(uid) => {
-                        log::warn!("conn#{id}: rejected peer uid {uid}");
-                        continue;
-                    }
+                let rejection = match uid {
+                    Some(uid) => peer_policy.check(uid).err().map(|why| {
+                        log::warn!("conn#{id}: rejecting peer uid {uid}: {why}");
+                        why
+                    }),
                     None => {
-                        log::warn!("conn#{id}: rejected — could not resolve peer uid for {addr}");
-                        continue;
+                        log::warn!("conn#{id}: rejecting — could not resolve peer uid for {addr}");
+                        Some("could not resolve peer uid".to_string())
                     }
-                }
+                };
                 let Some(pending) = PendingHandshake::acquire(&pending_handshakes) else {
-                    log::warn!("conn#{id}: rejected — {MAX_PENDING_HANDSHAKES} handshakes already pending");
+                    log::warn!("conn#{id}: dropped — {MAX_PENDING_HANDSHAKES} connections already pending");
                     continue;
                 };
                 // BSD-derived stacks hand out accepted sockets with the
@@ -290,10 +298,9 @@ pub fn serve(
                 let exit = exit_flag.clone();
                 let info = info.clone();
                 let wd = watchdog.clone();
-                let cfg = auth_cfg;
                 if let Err(e) = thread::Builder::new()
                     .name(format!("om-conn-{id}"))
-                    .spawn(move || handle_tcp(id, stream, pending, cfg, store, topics, battery, data_dir, info, wd, exit))
+                    .spawn(move || handle_tcp(id, stream, pending, rejection, store, topics, battery, data_dir, info, wd, exit))
                 {
                     log::error!("conn#{id}: spawn connection thread failed: {e}");
                 }
@@ -340,7 +347,7 @@ fn handle_tcp(
     id: u64,
     mut stream: TcpStream,
     pending: PendingHandshake,
-    auth_cfg: AuthConfig,
+    rejection: Option<String>,
     store: SnapshotStore,
     topics: TopicStore,
     battery_ctrl: Option<Arc<BatteryController>>,
@@ -349,31 +356,28 @@ fn handle_tcp(
     watchdog: Watchdog,
     exit_flag: Arc<AtomicBool>,
 ) {
-    // Bound the handshake — a peer that opens a TCP socket and never speaks
-    // would otherwise tie up a worker thread forever. perform_handshake
-    // narrows these to the remaining time before each read / write.
+    if let Some(reason) = rejection {
+        reject(&mut stream, &info, FAIL_REJECTED, reason);
+        drop(pending);
+        return;
+    }
+
+    // Bound the hello — a peer that opens a TCP socket and never speaks
+    // would otherwise tie up a worker thread forever. perform_hello
+    // narrows these to the remaining time before each read.
     let _ = stream.set_read_timeout(Some(Duration::from_millis(HANDSHAKE_TIMEOUT_MS)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(HANDSHAKE_TIMEOUT_MS)));
 
     let deadline = Instant::now() + Duration::from_millis(HANDSHAKE_TIMEOUT_MS);
-    let result = perform_handshake(id, &mut stream, &auth_cfg, deadline);
-    drop(pending);
-    match result {
-        Ok(()) => {}
-        Err(reason) => {
-            log::warn!("conn#{id}: handshake rejected: {reason}");
-            // The write timeout may have been narrowed to a sliver of the
-            // expired handshake deadline; give the rejection a fresh bound.
-            let _ = stream.set_write_timeout(Some(Duration::from_millis(1_000)));
-            let _ = write_json(
-                &mut stream,
-                &DaemonFrame::AuthFail { reason: reason.clone() },
-            );
-            return;
-        }
+    let result = perform_hello(&mut stream, deadline);
+    if let Err(reason) = result {
+        log::warn!("conn#{id}: hello rejected: {reason}");
+        reject(&mut stream, &info, FAIL_PROTOCOL, reason);
+        drop(pending);
+        return;
     }
+    drop(pending);
 
-    // Send daemon identity now that the peer has proved K.
     let auth_ok = DaemonFrame::AuthOk {
         version: PROTOCOL_VERSION,
         daemon_version: info.daemon_version.to_string(),
@@ -383,8 +387,6 @@ fn handle_tcp(
         pid: info.pid,
         start_time_ms: info.start_time_ms,
     };
-    // perform_handshake narrowed the write timeout to whatever was left of
-    // the deadline; restore the post-auth bound before writing again.
     let _ = stream.set_write_timeout(Some(Duration::from_millis(POST_AUTH_WRITE_TIMEOUT_MS)));
     if let Err(e) = write_json(&mut stream, &auth_ok) {
         log::warn!("conn#{id}: write auth_ok failed: {e}");
@@ -398,19 +400,9 @@ fn handle_tcp(
     handle_connection_inner(id, stream, store, topics, battery_ctrl, data_dir, info, watchdog, exit_flag);
 }
 
-/// Run the 4-message HMAC handshake, returning Ok(()) on success or a
-/// human-readable rejection reason which the caller forwards to the peer.
-fn perform_handshake(
-    id: u64,
-    stream: &mut TcpStream,
-    cfg: &AuthConfig,
-    deadline: Instant,
-) -> Result<(), String> {
-    if cfg.is_sentinel() {
-        return Err("daemon built without OPENMONITOR_HANDSHAKE_KEY".into());
-    }
-
-    // 1. Client → Server: hello.
+/// Read the client's `hello` and check its protocol version. Returns a
+/// human-readable reason on failure, which the caller forwards to the peer.
+fn perform_hello(stream: &mut TcpStream, deadline: Instant) -> Result<(), String> {
     let payload = match read_handshake_frame(stream, deadline) {
         Ok(Some(p)) => p,
         Ok(None) => return Err("peer closed before hello".into()),
@@ -427,47 +419,40 @@ fn perform_handshake(
             hello.proto_version
         ));
     }
-    let c_nonce = decode_hex_32(&hello.client_nonce)
-        .map_err(|e| format!("client_nonce: {e}"))?;
-
-    // 2. Server → Client: server_hello + server_proof.
-    let s_nonce = random_nonce();
-    let server_proof = compute_proof(ROLE_S2C, &c_nonce, &s_nonce, &cfg.handshake_key);
-    let server_hello = DaemonFrame::ServerHello {
-        proto_version: PROTOCOL_VERSION,
-        server_nonce: encode_hex(&s_nonce),
-        server_proof: encode_hex(&server_proof),
-    };
-    let remaining = deadline.saturating_duration_since(Instant::now());
-    if remaining.is_zero() {
-        return Err("handshake deadline exceeded".into());
-    }
-    let _ = stream.set_write_timeout(Some(remaining));
-    write_json(stream, &server_hello).map_err(|e| format!("write server_hello: {e}"))?;
-
-    // 3. Client → Server: auth_response.
-    let payload = match read_handshake_frame(stream, deadline) {
-        Ok(Some(p)) => p,
-        Ok(None) => return Err("peer closed after server_hello".into()),
-        Err(e) => return Err(format!("read auth_response failed: {e}")),
-    };
-    let resp: AuthResponseFrame = serde_json::from_slice(&payload)
-        .map_err(|e| format!("auth_response parse: {e}"))?;
-    if resp.cmd != "auth_response" {
-        return Err(format!(
-            "expected auth_response, got cmd={:?}",
-            resp.cmd
-        ));
-    }
-    let client_proof = decode_hex_32(&resp.client_proof)
-        .map_err(|e| format!("client_proof: {e}"))?;
-
-    if !verify_proof(&client_proof, ROLE_C2S, &c_nonce, &s_nonce, &cfg.handshake_key) {
-        return Err("client_proof invalid".into());
-    }
-
-    log::info!("conn#{id}: client_proof verified");
     Ok(())
+}
+
+/// Send `auth_fail` and close without losing it. Closing a socket that
+/// still has unread input (e.g. the peer's `hello`) makes the kernel send
+/// RST, which can discard the frame before the peer reads it. So: write,
+/// half-close, then drain until the peer hangs up or [`REJECT_LINGER_MS`]
+/// passes.
+fn reject(stream: &mut TcpStream, info: &DaemonInfo, code: &str, reason: String) {
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(REJECT_LINGER_MS)));
+    let frame = DaemonFrame::AuthFail {
+        code: code.to_string(),
+        reason,
+        daemon_version: info.daemon_version.to_string(),
+        git_commit: info.git_commit.to_string(),
+    };
+    if write_json(stream, &frame).is_err() {
+        return;
+    }
+    let _ = stream.shutdown(Shutdown::Write);
+    let deadline = Instant::now() + Duration::from_millis(REJECT_LINGER_MS);
+    let mut sink = [0u8; 512];
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() || stream.set_read_timeout(Some(remaining)).is_err() {
+            return;
+        }
+        match stream.read(&mut sink) {
+            Ok(0) => return,
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => return,
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1043,64 +1028,11 @@ fn encode_hex_lower(bytes: &[u8]) -> String {
     out
 }
 
-// ---- nonce / hex helpers ---------------------------------------------------
-
-fn random_nonce() -> [u8; 32] {
-    // /dev/urandom is the canonical CSPRNG on Android and Linux. We avoid an
-    // extra crypto-rng dep — the daemon already runs as a long-lived process
-    // so a single open() per connection is fine.
-    let mut buf = [0u8; 32];
-    match std::fs::File::open("/dev/urandom").and_then(|mut f| std::io::Read::read_exact(&mut f, &mut buf)) {
-        Ok(()) => buf,
-        Err(e) => {
-            // Fall back to a time-mixed value rather than crashing the daemon.
-            // The handshake will still bind to a fresh nonce, just with weaker
-            // entropy — and we log loud so this gets noticed.
-            log::error!("urandom read failed: {e}; using time-fallback nonce");
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0);
-            let bytes = now.to_le_bytes();
-            for (i, slot) in buf.iter_mut().enumerate() {
-                *slot = bytes[i % bytes.len()].wrapping_add(i as u8);
-            }
-            buf
-        }
-    }
-}
-
-fn encode_hex(bytes: &[u8; 32]) -> String {
-    let mut s = String::with_capacity(64);
-    for b in bytes {
-        s.push_str(&format!("{b:02x}"));
-    }
-    s
-}
-
-/// Byte-wise so peer-controlled non-ASCII input can't land a `str` slice
-/// inside a UTF-8 char (a panic, i.e. an abort under `panic = "abort"`).
-fn decode_hex_32(hex: &str) -> Result<[u8; 32], String> {
-    let hex = hex.trim().as_bytes();
-    if hex.len() != 64 {
-        return Err(format!("expected 64 hex chars, got {}", hex.len()));
-    }
-    let nibble = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
-    let mut out = [0u8; 32];
-    for (i, pair) in hex.chunks_exact(2).enumerate() {
-        match (nibble(pair[0]), nibble(pair[1])) {
-            (Some(h), Some(l)) => out[i] = (h << 4) | l,
-            _ => return Err(format!("non-hex byte at position {}", i * 2)),
-        }
-    }
-    Ok(out)
-}
-
 // ---- framing ---------------------------------------------------------------
 
-/// Read one handshake frame, capped at [`HANDSHAKE_MAX_FRAME_BYTES`] and
-/// bounded by the absolute `deadline`. A timeout here aborts the handshake,
-/// so losing a partial frame doesn't matter.
+/// Read one hello frame, capped at [`HANDSHAKE_MAX_FRAME_BYTES`] and
+/// bounded by the absolute `deadline`. A timeout here aborts the
+/// connection, so losing a partial frame doesn't matter.
 fn read_handshake_frame(stream: &mut TcpStream, deadline: Instant) -> io::Result<Option<Vec<u8>>> {
     let mut len_buf = [0u8; 4];
     match read_exact_until(stream, &mut len_buf, deadline) {
@@ -1267,18 +1199,12 @@ fn write_json<S: Write, T: Serialize>(stream: &mut S, value: &T) -> io::Result<(
 // ---- wire types ------------------------------------------------------------
 
 /// Raw JSON wrapper for the client's first frame, captured before we know
-/// whether it's a `hello` or anything else.
+/// whether it's a `hello` or anything else. Unknown fields (e.g. a v6
+/// client's `client_nonce`) are ignored so the version check can answer.
 #[derive(Debug, Deserialize)]
 struct HelloFrame {
     cmd: String,
     proto_version: u32,
-    client_nonce: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct AuthResponseFrame {
-    cmd: String,
-    client_proof: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1435,11 +1361,6 @@ enum ClientCmd {
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum DaemonFrame {
-    ServerHello {
-        proto_version: u32,
-        server_nonce: String,
-        server_proof: String,
-    },
     AuthOk {
         version: u32,
         daemon_version: String,
@@ -1449,7 +1370,14 @@ enum DaemonFrame {
         pid: u32,
         start_time_ms: u64,
     },
-    AuthFail { reason: String },
+    /// `code` is [`FAIL_REJECTED`] or [`FAIL_PROTOCOL`]; version / commit
+    /// let the app tell a stale daemon from a current one that refuses it.
+    AuthFail {
+        code: String,
+        reason: String,
+        daemon_version: String,
+        git_commit: String,
+    },
     Pong,
     WatchdogStatus { running: bool },
     Error { code: i32, msg: String },
@@ -1526,32 +1454,6 @@ fn default_live_true() -> bool {
 mod tests {
     use super::*;
     use std::net::TcpListener;
-
-    #[test]
-    fn decode_hex_32_round_trip() {
-        let mut bytes = [0u8; 32];
-        for (i, b) in bytes.iter_mut().enumerate() {
-            *b = (i as u8).wrapping_mul(37);
-        }
-        assert_eq!(decode_hex_32(&encode_hex(&bytes)), Ok(bytes));
-        assert_eq!(decode_hex_32(&encode_hex(&bytes).to_uppercase()), Ok(bytes));
-    }
-
-    #[test]
-    fn decode_hex_32_rejects_non_ascii_without_panicking() {
-        // 64 bytes, but 'é' straddles the first 2-byte slice boundary.
-        let s = format!("a\u{e9}{}", "a".repeat(61));
-        assert_eq!(s.len(), 64);
-        assert!(decode_hex_32(&s).is_err());
-        assert!(decode_hex_32(&"\u{e9}".repeat(32)).is_err());
-    }
-
-    #[test]
-    fn decode_hex_32_rejects_sign_and_bad_length() {
-        // `u8::from_str_radix("+f", 16)` would accept this.
-        assert!(decode_hex_32(&format!("+f{}", "0".repeat(62))).is_err());
-        assert!(decode_hex_32(&"0".repeat(63)).is_err());
-    }
 
     /// Yields its chunks one `read` at a time, then `WouldBlock` once
     /// drained — like the 50 ms post-auth read timeout firing mid-frame.
@@ -1677,6 +1579,77 @@ mod tests {
         assert!(start.elapsed() < Duration::from_millis(600));
         drop(server);
         writer.join().unwrap();
+    }
+
+    fn test_info() -> DaemonInfo {
+        DaemonInfo {
+            daemon_version: "1.2.3",
+            git_commit: "abc1234",
+            runner: "shell",
+            launcher: "adb",
+            pid: 1,
+            start_time_ms: 0,
+        }
+    }
+
+    fn hello_frame(version: u32) -> Vec<u8> {
+        let body = format!(r#"{{"cmd":"hello","proto_version":{version}}}"#);
+        let mut v = (body.len() as u32).to_be_bytes().to_vec();
+        v.extend_from_slice(body.as_bytes());
+        v
+    }
+
+    fn read_client_frame(client: &mut TcpStream) -> serde_json::Value {
+        let mut len = [0u8; 4];
+        client.read_exact(&mut len).unwrap();
+        let mut body = vec![0u8; u32::from_be_bytes(len) as usize];
+        client.read_exact(&mut body).unwrap();
+        serde_json::from_slice(&body).unwrap()
+    }
+
+    #[test]
+    fn hello_accepts_current_version_only() {
+        let deadline = || Instant::now() + Duration::from_secs(2);
+        let (mut client, mut server) = loopback_pair();
+        client.write_all(&hello_frame(PROTOCOL_VERSION)).unwrap();
+        assert_eq!(perform_hello(&mut server, deadline()), Ok(()));
+
+        let (mut client, mut server) = loopback_pair();
+        client.write_all(&hello_frame(PROTOCOL_VERSION - 1)).unwrap();
+        assert!(perform_hello(&mut server, deadline()).unwrap_err().contains("mismatch"));
+
+        // A v6 client's hello (extra client_nonce) still gets a version answer.
+        let (mut client, mut server) = loopback_pair();
+        let body = br#"{"cmd":"hello","proto_version":6,"client_nonce":"00"}"#;
+        client.write_all(&(body.len() as u32).to_be_bytes()).unwrap();
+        client.write_all(body).unwrap();
+        assert!(perform_hello(&mut server, deadline()).unwrap_err().contains("mismatch"));
+
+        let (mut client, mut server) = loopback_pair();
+        let body = br#"{"cmd":"ping"}"#;
+        client.write_all(&(body.len() as u32).to_be_bytes()).unwrap();
+        client.write_all(body).unwrap();
+        assert!(perform_hello(&mut server, deadline()).is_err());
+    }
+
+    #[test]
+    fn reject_delivers_auth_fail_despite_unread_hello() {
+        let (mut client, mut server) = loopback_pair();
+        // The client's hello sits unread in the server's receive queue.
+        client.write_all(&hello_frame(PROTOCOL_VERSION)).unwrap();
+        let t = thread::spawn(move || {
+            reject(&mut server, &test_info(), FAIL_REJECTED, "uid 10555 is not the app".into());
+        });
+        let v = read_client_frame(&mut client);
+        assert_eq!(v["type"], "auth_fail");
+        assert_eq!(v["code"], FAIL_REJECTED);
+        assert_eq!(v["reason"], "uid 10555 is not the app");
+        assert_eq!(v["git_commit"], "abc1234");
+        // Then a clean EOF, not a reset.
+        let mut rest = Vec::new();
+        assert_eq!(client.read_to_end(&mut rest).unwrap(), 0);
+        drop(client);
+        t.join().unwrap();
     }
 
     #[test]

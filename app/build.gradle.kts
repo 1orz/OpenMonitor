@@ -1,5 +1,3 @@
-import java.util.Properties
-
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -8,6 +6,11 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     id("kotlin-parcelize")
 }
+
+// Shared with :daemon-rust, which derives the daemon's expected app signer
+// from the same keystore (see root build.gradle.kts).
+@Suppress("UNCHECKED_CAST")
+val releaseSigning = rootProject.extra["openmonitor.releaseSigning"] as Map<String, String>?
 
 val featureKeyAttestation = providers.gradleProperty("feature.keyAttestation").orNull?.toBoolean() != false
 
@@ -78,20 +81,18 @@ android {
     }
 
     // Release signing is only configured when a keystore and its password are
-    // provided (KEYSTORE_PATH / STORE_PASSWORD env, as set by CI). Without them
-    // release/alpha builds fall back to the debug keystore so forks and
-    // contributors can still build every variant.
-    val releaseKeystore = file(System.getenv("KEYSTORE_PATH") ?: "${rootProject.projectDir}/release.jks")
-    val releaseStorePassword: String? = System.getenv("STORE_PASSWORD")
-    val hasReleaseSigning = releaseKeystore.exists() && !releaseStorePassword.isNullOrEmpty()
-
+    // provided (KEYSTORE_PATH / STORE_PASSWORD env, as set by CI; resolved in
+    // the root build script). Without them release/alpha builds fall back to
+    // the debug keystore so forks and contributors can still build every
+    // variant. Keep this in step with daemon-rust/build.gradle.kts: the daemon
+    // only trusts an app signed with the keystore it was built against.
     signingConfigs {
-        if (hasReleaseSigning) {
+        releaseSigning?.let { rs ->
             create("release") {
-                storeFile = releaseKeystore
-                storePassword = releaseStorePassword
-                keyAlias = System.getenv("KEY_ALIAS") ?: "opmonitor"
-                keyPassword = System.getenv("KEY_PASSWORD") ?: releaseStorePassword
+                storeFile = file(rs.getValue("storeFile"))
+                storePassword = rs.getValue("storePassword")
+                keyAlias = rs.getValue("keyAlias")
+                keyPassword = rs.getValue("keyPassword")
             }
         }
     }
@@ -105,7 +106,7 @@ android {
             isShrinkResources = true
             vcsInfo.include = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = if (hasReleaseSigning) {
+            signingConfig = if (releaseSigning != null) {
                 signingConfigs.getByName("release")
             } else {
                 signingConfigs.getByName("debug")
@@ -155,14 +156,6 @@ android {
             commandLine("git", "rev-parse", "--short", "HEAD")
         }.standardOutput.asText.get().trim()
         buildConfigField("String", "GIT_COMMIT", "\"$gitCommit\"")
-
-        val localProps = rootProject.file("local.properties")
-        val daemonHandshakeKey = if (localProps.exists()) {
-            val p = Properties()
-            localProps.reader().use { reader -> p.load(reader) }
-            p.getProperty("daemon.handshake.key") ?: ""
-        } else ""
-        buildConfigField("String", "DAEMON_HANDSHAKE_KEY", "\"$daemonHandshakeKey\"")
     }
 }
 

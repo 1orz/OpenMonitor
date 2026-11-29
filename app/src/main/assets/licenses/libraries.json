@@ -162,12 +162,12 @@
     "url": "https://github.com/nix-rust/nix"
   },
   {
-    "name": "RustCrypto (hmac, sha2)",
-    "version": "0.13 / 0.11",
+    "name": "RustCrypto (sha2)",
+    "version": "0.11",
     "copyright": "Copyright (c) RustCrypto Developers",
-    "description": "HMAC-SHA256 for the app/daemon handshake",
+    "description": "SHA-256 of the app's signing certificate for daemon/app authentication",
     "license": "Apache-2.0 OR MIT",
-    "licenseUrl": "https://raw.githubusercontent.com/RustCrypto/MACs/master/hmac/LICENSE-APACHE",
+    "licenseUrl": "https://raw.githubusercontent.com/RustCrypto/hashes/master/sha2/LICENSE-APACHE",
     "url": "https://github.com/RustCrypto"
   },
   {

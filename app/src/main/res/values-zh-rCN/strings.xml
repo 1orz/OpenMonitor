@@ -103,6 +103,7 @@
     <string name="guide_shizuku_unavailable_title">Shizuku 未就绪</string>
     <string name="guide_shizuku_unavailable_body">5 秒内 Shizuku binder 未响应。确认 Shizuku Manager 正在运行并已授权后重试。</string>
     <string name="guide_daemon_launch_timeout_body">监控守护进程 5 秒内未启动完成。可重试或切换到基础模式。</string>
+    <string name="daemon_rejected_body">监控守护进程拒绝了本应用：%1$s\n\n守护进程只信任与其构建时签名一致的应用。请安装同一套构建（不要混用 debug 与 release 版本）后重试；ADB 模式请重新运行本版本的启动命令。</string>
 
     <!-- 导航标题 -->
     <string name="nav_back">返回</string>

@@ -56,6 +56,15 @@ class MonitorLauncher @Inject constructor(
      */
     fun adbLaunchCommand(): String = binaryPath
 
+    /**
+     * Why the daemon refused this app on the last attempt (uid / signing
+     * certificate not trusted), or null. Set when [ensureRunning] returns
+     * false because of a rejection rather than an unreachable daemon, so the
+     * UI can show the reason instead of a generic timeout.
+     */
+    val lastRejectionReason: String?
+        get() = daemonClient.lastRejection?.reason
+
     /** Ensure a privileged daemon is running and connected. Idempotent. */
     suspend fun ensureRunning(): Boolean = withContext(Dispatchers.IO) {
         launchMutex.withLock { ensureRunningLocked(allowMismatchRetry = true) }
@@ -63,10 +72,10 @@ class MonitorLauncher @Inject constructor(
 
     /**
      * Locked body of [ensureRunning]. Split out so we can recurse exactly
-     * once on a handshake mismatch (key or protocol) — a second mismatch
+     * once on a protocol mismatch / stale-daemon rejection — a second one
      * on the retry means the freshly-launched daemon is also incompatible,
-     * which is a real bug (wrong key embedded / stale binary in the APK),
-     * not a stale daemon left over from a previous build.
+     * which is a real bug (stale binary in the APK, daemon built for another
+     * signing key), not a stale daemon left over from a previous build.
      */
     private suspend fun ensureRunningLocked(allowMismatchRetry: Boolean): Boolean {
         val outcome = daemonClient.connectDetailed()
@@ -89,33 +98,47 @@ class MonitorLauncher @Inject constructor(
                 waitForTcpReleased()
             }
 
-            DaemonClient.ConnectFailure.ServerProofMismatch,
-            DaemonClient.ConnectFailure.AuthFail,
-            DaemonClient.ConnectFailure.ProtocolMismatch -> {
-                // A stale daemon from a previous APK build is still holding
-                // the port — either with the old key (ServerProof/AuthFail)
-                // or speaking an older wire protocol (ProtocolMismatch, e.g.
-                // pre-v6 server that emits auth_ok before our handshake).
-                // ROOT/SHIZUKU can SIGKILL it and respawn; ADB-mode daemons
-                // are user-owned, so we just surface the failure.
-                if (!allowMismatchRetry) {
-                    Log.e(TAG, "second handshake mismatch ($outcome) — daemon and app still incompatible, giving up")
+            DaemonClient.ConnectFailure.Rejected -> {
+                // The daemon does not trust this app (uid or APK signing
+                // certificate). Respawning only helps when the listener is a
+                // stale daemon from another build — e.g. built for the
+                // release key while this is a debug install. A daemon from
+                // this very build rejecting us won't change its mind, so
+                // surface the reason instead of looping relaunches.
+                val rejection = daemonClient.lastRejection
+                val sameBuild = rejection != null && appGitCommit.isNotEmpty() &&
+                    rejection.gitCommit.equals(appGitCommit, ignoreCase = true)
+                if (sameBuild || !allowMismatchRetry || !canRelaunch()) {
+                    Log.e(TAG, "daemon rejected this app (${rejection?.reason}) — giving up")
                     return false
                 }
-                if (shellExecutor.mode != PrivilegeMode.ROOT &&
-                    shellExecutor.mode != PrivilegeMode.SHIZUKU) {
-                    Log.w(TAG, "handshake mismatch ($outcome) in ${shellExecutor.mode} mode — please restart the daemon manually")
-                    return false
-                }
-                Log.w(TAG, "handshake mismatch detected ($outcome), killing stale daemon and respawning")
+                Log.w(TAG,
+                    "stale daemon (commit ${rejection?.gitCommit}) rejected this app, " +
+                        "killing it and respawning"
+                )
                 pkillDaemons()
                 waitForTcpReleased()
                 return ensureRunningLocked(allowMismatchRetry = false)
             }
 
-            DaemonClient.ConnectFailure.NoKey -> {
-                Log.e(TAG, "DAEMON_HANDSHAKE_KEY missing in BuildConfig — connect refused")
-                return false
+            DaemonClient.ConnectFailure.ProtocolMismatch -> {
+                // A stale daemon from a previous APK build is still holding
+                // the port and speaks an older wire protocol (e.g. the
+                // pre-v7 HMAC handshake). ROOT/SHIZUKU can SIGKILL it and
+                // respawn; ADB-mode daemons are user-owned, so we just
+                // surface the failure.
+                if (!allowMismatchRetry) {
+                    Log.e(TAG, "second protocol mismatch — daemon and app still incompatible, giving up")
+                    return false
+                }
+                if (!canRelaunch()) {
+                    Log.w(TAG, "protocol mismatch in ${shellExecutor.mode} mode — please restart the daemon manually")
+                    return false
+                }
+                Log.w(TAG, "protocol mismatch detected, killing stale daemon and respawning")
+                pkillDaemons()
+                waitForTcpReleased()
+                return ensureRunningLocked(allowMismatchRetry = false)
             }
 
             DaemonClient.ConnectFailure.IoError -> {
@@ -147,9 +170,7 @@ class MonitorLauncher @Inject constructor(
      * by the user, so we leave them alone and the UI surfaces the mismatch.
      */
     private fun shouldRelaunch(): Boolean {
-        val canRelaunch = shellExecutor.mode == PrivilegeMode.ROOT ||
-            shellExecutor.mode == PrivilegeMode.SHIZUKU
-        if (!canRelaunch) return false
+        if (!canRelaunch()) return false
         val info = daemonClient.daemonInfo.value ?: return false
 
         val expectedRunner = when (shellExecutor.mode) {
@@ -165,6 +186,10 @@ class MonitorLauncher @Inject constructor(
         }
         return false
     }
+
+    /** Only ROOT / SHIZUKU daemons are ours to kill and respawn. */
+    private fun canRelaunch(): Boolean =
+        shellExecutor.mode == PrivilegeMode.ROOT || shellExecutor.mode == PrivilegeMode.SHIZUKU
 
     /**
      * Poll until 127.0.0.1:9876 stops accepting connections, giving the old
@@ -212,7 +237,7 @@ class MonitorLauncher @Inject constructor(
 
     /**
      * Kill any lingering daemon processes. Covers upgrade leftovers (v1 -> v2),
-     * keystore-rotation mismatches, and mode-switch stragglers. No-op if
+     * daemons built for another signing key, and mode-switch stragglers. No-op if
      * nothing matches. Called both from [shutdown] (post-graceful fallback)
      * and before exec in [launchViaLibsu]/[launchViaShizuku].
      *
@@ -334,14 +359,23 @@ class MonitorLauncher @Inject constructor(
     }
 
     /**
-     * Poll [DaemonClient.connect] up to [DISCOVERY_ATTEMPTS] times, waiting
-     * [DISCOVERY_DELAY_MS] between each attempt. Returns true on first
-     * successful connection.
+     * Poll [DaemonClient.connectDetailed] up to [DISCOVERY_ATTEMPTS] times,
+     * waiting [DISCOVERY_DELAY_MS] between each attempt. Returns true on
+     * first successful connection, false right away if the daemon rejects
+     * this app (polling again would not change its answer).
      */
     private suspend fun pollConnect(label: String): Boolean {
         Log.i(TAG, "$label: polling daemon socket")
         repeat(DISCOVERY_ATTEMPTS) {
-            if (daemonClient.connect()) return true
+            when (daemonClient.connectDetailed()) {
+                DaemonClient.ConnectFailure.Ok -> return true
+                DaemonClient.ConnectFailure.Rejected -> {
+                    Log.e(TAG, "$label: daemon rejected this app: ${daemonClient.lastRejection?.reason}")
+                    return false
+                }
+                DaemonClient.ConnectFailure.IoError,
+                DaemonClient.ConnectFailure.ProtocolMismatch -> Unit
+            }
             delay(DISCOVERY_DELAY_MS)
         }
         Log.w(TAG, "$label: daemon not reachable after ${DISCOVERY_ATTEMPTS * DISCOVERY_DELAY_MS}ms")
