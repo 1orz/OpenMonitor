@@ -1,8 +1,11 @@
 //! CPU load, frequency, and per-core cycles/sec readers.
 //!
 //! Load: derived from /proc/stat differential (user+nice+system+irq+softirq vs
-//!       idle+iowait), per core. First sample reports 0 (no previous to diff
-//!       against).
+//!       idle+iowait), per core, indexed by the `cpuN` id (/proc/stat only
+//!       lists online CPUs, so position != id under hotplug). First sample
+//!       reports 0 (no previous to diff against). A present-but-offline core
+//!       reports 0 (it does no work, and the app reads the per-core array up
+//!       to the first -1); -1 = not present.
 //! Freq: /sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq (kHz → MHz).
 //!
 //! Cycles/sec (per core) — the honest "how hard is the silicon driven" number,
@@ -42,7 +45,8 @@ pub struct CpuSample {
 pub struct CpuReader {
     stat: Option<File>,
     stat_buf: Vec<u8>,
-    prev: Vec<CpuTicks>,
+    /// Previous ticks per cpu id; `None` = offline (or not yet sampled).
+    prev: Vec<Option<CpuTicks>>,
     freq_files: Vec<Option<CachedSysFile>>,
     /// Per-core cpufreq `stats/time_in_state` (residency counters). The file is
     /// per-policy; cores sharing a clock read identical data (harmless).
@@ -55,9 +59,18 @@ pub struct CpuReader {
     pmu: Option<pmu::Pmu>,
     prev_pmu: Vec<Option<u64>>,
     prev_instant: Option<Instant>,
+    /// Sample counter, used to rate-limit re-opening per-core handles for
+    /// cores that were offline when we opened them.
+    samples: u32,
+    /// Number of present cpus (`/sys/devices/system/cpu/present` max id + 1),
+    /// so an offline-but-present core can be told apart from a missing one.
+    n_present: usize,
 }
 
-#[derive(Default, Clone, Copy)]
+/// Every this many samples, retry opening missing per-core sysfs/PMU handles.
+const REOPEN_EVERY: u32 = 10;
+
+#[derive(Default, Clone, Copy, Debug, PartialEq)]
 struct CpuTicks {
     busy: u64,
     total: u64,
@@ -70,15 +83,8 @@ impl CpuReader {
         let mut freq_files = Vec::with_capacity(n);
         let mut tis_files = Vec::with_capacity(n);
         for cpu in 0..n {
-            freq_files.push(CachedSysFile::try_open(&format!(
-                "/sys/devices/system/cpu/cpu{cpu}/cpufreq/scaling_cur_freq"
-            )));
-            tis_files.push(
-                File::open(format!(
-                    "/sys/devices/system/cpu/cpu{cpu}/cpufreq/stats/time_in_state"
-                ))
-                .ok(),
-            );
+            freq_files.push(open_freq_file(cpu));
+            tis_files.push(open_tis_file(cpu));
         }
         let pmu = pmu::Pmu::open(n);
         if pmu.is_some() {
@@ -89,7 +95,7 @@ impl CpuReader {
         Self {
             stat,
             stat_buf: Vec::with_capacity(4096),
-            prev: Vec::new(),
+            prev: vec![None; n],
             freq_files,
             tis_files,
             tis_buf: Vec::with_capacity(1024),
@@ -97,29 +103,70 @@ impl CpuReader {
             pmu,
             prev_pmu: vec![None; n],
             prev_instant: None,
+            samples: 0,
+            n_present: read_present_cpus().unwrap_or(0).min(n),
+        }
+    }
+
+    /// Re-open per-core handles that are still missing for cores that are
+    /// online now. Some kernels drop an offline core's cpufreq node / refuse
+    /// perf_event_open on it, so a core offline at startup would otherwise
+    /// stay at -1 forever.
+    fn reopen_missing(&mut self, now: &[Option<CpuTicks>]) {
+        for (cpu, t) in now.iter().enumerate() {
+            if t.is_none() {
+                continue;
+            }
+            if self.freq_files[cpu].is_none() {
+                self.freq_files[cpu] = open_freq_file(cpu);
+            }
+            if self.tis_files[cpu].is_none() {
+                self.tis_files[cpu] = open_tis_file(cpu);
+            }
+        }
+        if let Some(pmu) = self.pmu.as_mut() {
+            pmu.reopen_missing(|cpu| now.get(cpu).is_some_and(|t| t.is_some()));
         }
     }
 
     pub fn sample(&mut self) -> CpuSample {
-        let now = read_cpu_ticks(self.stat.as_mut(), &mut self.stat_buf);
-        let n_cores = now.len();
+        let n_cores = crate::snapshot::CPU_CORES_MAX;
+        let now = read_cpu_ticks(self.stat.as_mut(), &mut self.stat_buf, n_cores);
+        // A core is offline when /proc/stat was readable but lacks its row. If
+        // /proc/stat itself failed, don't treat every core as offline.
+        let stat_ok = now.iter().any(Option::is_some);
+        let offline = |i: usize| stat_ok && now[i].is_none();
+
+        self.samples = self.samples.wrapping_add(1);
+        if self.samples % REOPEN_EVERY == 0 {
+            self.reopen_missing(&now);
+        }
 
         // ── Load (busy fraction over the window) ──
-        let have_prev_load = !self.prev.is_empty() && self.prev.len() == n_cores;
-        let busy_frac: Vec<f64> = if !have_prev_load {
-            vec![0.0; n_cores]
-        } else {
-            now.iter()
-                .zip(self.prev.iter())
-                .map(|(n, p)| {
-                    let dt = n.total.saturating_sub(p.total);
-                    let db = n.busy.saturating_sub(p.busy);
-                    if dt == 0 { 0.0 } else { (db as f64 / dt as f64).clamp(0.0, 1.0) }
-                })
-                .collect()
-        };
-        let load_pct: Vec<i32> = busy_frac.iter().map(|f| (f * 100.0).round() as i32).collect();
-        self.prev = now;
+        // `None` unless the core was online both last tick and now, so a
+        // hotplug only invalidates the affected core.
+        let busy_frac: Vec<Option<f64>> = now
+            .iter()
+            .zip(self.prev.iter())
+            .map(|(n, p)| {
+                let (n, p) = (n.as_ref()?, p.as_ref()?);
+                let dt = n.total.saturating_sub(p.total);
+                let db = n.busy.saturating_sub(p.busy);
+                Some(if dt == 0 { 0.0 } else { (db as f64 / dt as f64).clamp(0.0, 1.0) })
+            })
+            .collect();
+        let load_pct: Vec<i32> = now
+            .iter()
+            .zip(busy_frac.iter())
+            .enumerate()
+            .map(|(i, (n, f))| match (n, f) {
+                (None, _) if stat_ok && i < self.n_present => 0, // offline core: idle
+                (None, _) => -1,
+                (Some(_), None) => 0, // first sample since (re)online
+                (Some(_), Some(f)) => (f * 100.0).round() as i32,
+            })
+            .collect();
+        self.prev = now.clone();
 
         // ── Frequency (instantaneous scaling_cur_freq) ──
         let freq_khz: Vec<i64> = self
@@ -127,9 +174,22 @@ impl CpuReader {
             .iter_mut()
             .map(|opt| opt.as_mut().map(|f| f.read_i64_or_minus1()).unwrap_or(-1))
             .collect();
+        // A present-but-offline core reports 0 (like load) rather than -1: the
+        // app reads the per-core freq array up to the first -1 too, so a -1
+        // there would hide every online core after it.
+        let n_present = self.n_present;
         let freq_mhz: Vec<i32> = freq_khz
             .iter()
-            .map(|&khz| if khz <= 0 { -1 } else { (khz / 1000) as i32 })
+            .enumerate()
+            .map(|(i, &khz)| {
+                if khz > 0 {
+                    (khz / 1000) as i32
+                } else if offline(i) && i < n_present {
+                    0
+                } else {
+                    -1
+                }
+            })
             .collect();
 
         // ── Cycles/sec, best available method ──
@@ -143,7 +203,13 @@ impl CpuReader {
         // (2) PMU — true measured cycles.
         if let Some(pmu) = self.pmu.as_ref() {
             if let Some(dt) = dt_secs {
-                let reads = pmu.read();
+                let mut reads = pmu.read();
+                // Don't let a delta span an offline period.
+                for (i, r) in reads.iter_mut().enumerate() {
+                    if i < n_cores && offline(i) {
+                        *r = None;
+                    }
+                }
                 let mut cycles = vec![-1i64; n_cores.max(reads.len())];
                 let mut any = false;
                 for (i, r) in reads.iter().enumerate() {
@@ -174,15 +240,20 @@ impl CpuReader {
         let mut cycles = vec![-1i64; n_cores];
         let mut residency_any = false;
         for i in 0..n_cores {
+            if offline(i) {
+                // Re-baseline once it comes back rather than spanning hotplug.
+                self.prev_tis[i] = None;
+                continue;
+            }
             let Some(file) = self.tis_files.get_mut(i).and_then(|o| o.as_mut()) else { continue };
             let Some(now_tis) = read_time_in_state(file, &mut self.tis_buf) else { continue };
             let eff_khz = self.prev_tis[i]
                 .as_ref()
                 .and_then(|prev| weighted_eff_freq_khz(prev, &now_tis));
             self.prev_tis[i] = Some(now_tis);
-            if let Some(khz) = eff_khz {
+            if let (Some(khz), Some(bf)) = (eff_khz, busy_frac[i]) {
                 // cycles/sec = busy_fraction × freq(Hz)
-                cycles[i] = (busy_frac[i] * (khz as f64) * 1000.0).round() as i64;
+                cycles[i] = (bf * (khz as f64) * 1000.0).round() as i64;
                 residency_any = true;
             }
         }
@@ -194,10 +265,9 @@ impl CpuReader {
         let est: Vec<i64> = (0..n_cores)
             .map(|i| {
                 let khz = freq_khz.get(i).copied().unwrap_or(-1);
-                if khz <= 0 || !have_prev_load {
-                    -1
-                } else {
-                    (busy_frac[i] * (khz as f64) * 1000.0).round() as i64
+                match busy_frac[i] {
+                    Some(bf) if khz > 0 => (bf * (khz as f64) * 1000.0).round() as i64,
+                    _ => -1,
                 }
             })
             .collect();
@@ -207,20 +277,24 @@ impl CpuReader {
 
 /// Parse per-cpu tick totals. Line format:
 ///   cpu0 user nice system idle iowait irq softirq steal guest guest_nice
-/// We skip the aggregate "cpu " line and collect "cpuN " rows.
-fn read_cpu_ticks(file: Option<&mut File>, buf: &mut Vec<u8>) -> Vec<CpuTicks> {
-    let Some(f) = file else { return Vec::new() };
+/// We skip the aggregate "cpu " line and collect "cpuN " rows into slot N of
+/// an `n_cores`-long vec; slots of offline (unlisted) cpus stay `None`.
+fn read_cpu_ticks(file: Option<&mut File>, buf: &mut Vec<u8>, n_cores: usize) -> Vec<Option<CpuTicks>> {
+    let Some(f) = file else { return vec![None; n_cores] };
     buf.clear();
     if f.seek(SeekFrom::Start(0)).is_err() {
-        return Vec::new();
+        return vec![None; n_cores];
     }
     // Read ~4KB is more than enough for /proc/stat's cpu lines.
     let mut scratch = [0u8; 4096];
-    let Ok(n) = f.read(&mut scratch) else { return Vec::new() };
+    let Ok(n) = f.read(&mut scratch) else { return vec![None; n_cores] };
     buf.extend_from_slice(&scratch[..n]);
 
-    let text = std::str::from_utf8(buf).unwrap_or("");
-    let mut out = Vec::new();
+    parse_cpu_ticks(std::str::from_utf8(buf).unwrap_or(""), n_cores)
+}
+
+fn parse_cpu_ticks(text: &str, n_cores: usize) -> Vec<Option<CpuTicks>> {
+    let mut out = vec![None; n_cores];
     for line in text.lines() {
         if !line.starts_with("cpu") {
             break;
@@ -230,8 +304,14 @@ fn read_cpu_ticks(file: Option<&mut File>, buf: &mut Vec<u8>) -> Vec<CpuTicks> {
         } // aggregate
 
         let mut it = line.split_ascii_whitespace();
-        let label = it.next();
-        if label.map(|l| !l.starts_with("cpu")).unwrap_or(true) {
+        let Some(id) = it
+            .next()
+            .and_then(|l| l.strip_prefix("cpu"))
+            .and_then(|s| s.parse::<usize>().ok())
+        else {
+            continue;
+        };
+        if id >= n_cores {
             continue;
         }
         let nums: Vec<u64> = it.filter_map(|t| t.parse::<u64>().ok()).collect();
@@ -241,9 +321,30 @@ fn read_cpu_ticks(file: Option<&mut File>, buf: &mut Vec<u8>) -> Vec<CpuTicks> {
         // user nice system idle iowait irq softirq steal guest guest_nice
         let idle = nums.get(3).copied().unwrap_or(0) + nums.get(4).copied().unwrap_or(0);
         let total: u64 = nums.iter().sum();
-        out.push(CpuTicks { busy: total.saturating_sub(idle), total });
+        out[id] = Some(CpuTicks { busy: total.saturating_sub(idle), total });
     }
     out
+}
+
+/// Max cpu id + 1 from `/sys/devices/system/cpu/present` (e.g. "0-7" → 8).
+fn read_present_cpus() -> Option<usize> {
+    parse_cpu_list_max(&std::fs::read_to_string("/sys/devices/system/cpu/present").ok()?).map(|m| m + 1)
+}
+
+/// Highest id in a kernel cpu list like "0-3,6,8-11".
+fn parse_cpu_list_max(s: &str) -> Option<usize> {
+    s.trim()
+        .split(',')
+        .filter_map(|part| part.rsplit('-').next()?.trim().parse::<usize>().ok())
+        .max()
+}
+
+fn open_freq_file(cpu: usize) -> Option<CachedSysFile> {
+    CachedSysFile::try_open(&format!("/sys/devices/system/cpu/cpu{cpu}/cpufreq/scaling_cur_freq"))
+}
+
+fn open_tis_file(cpu: usize) -> Option<File> {
+    File::open(format!("/sys/devices/system/cpu/cpu{cpu}/cpufreq/stats/time_in_state")).ok()
 }
 
 /// Read + parse `stats/time_in_state`: lines `"<freq_kHz> <time_10ms>"`,
@@ -342,6 +443,16 @@ mod pmu {
                 .map(|&fd| if fd < 0 { None } else { read_counter(fd) })
                 .collect()
         }
+
+        /// Retry opening counters for cpus that failed (e.g. were offline at
+        /// startup) and are now online.
+        pub fn reopen_missing(&mut self, online: impl Fn(usize) -> bool) {
+            for (cpu, fd) in self.fds.iter_mut().enumerate() {
+                if *fd < 0 && online(cpu) {
+                    *fd = perf_open_cpu(cpu as i32).unwrap_or(-1);
+                }
+            }
+        }
     }
 
     impl Drop for Pmu {
@@ -403,6 +514,7 @@ mod pmu {
         pub fn read(&self) -> Vec<Option<u64>> {
             Vec::new()
         }
+        pub fn reopen_missing(&mut self, _online: impl Fn(usize) -> bool) {}
     }
 }
 
@@ -411,6 +523,33 @@ mod pmu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_parse_cpu_ticks_indexed_by_id() {
+        // cpu4 offline: /proc/stat omits its row.
+        let txt = "cpu  10 0 10 80 0 0 0 0 0 0\n\
+                   cpu0 1 0 1 8 0 0 0 0 0 0\n\
+                   cpu3 2 0 2 6 0 0 0 0 0 0\n\
+                   cpu5 5 0 0 4 1 0 0 0 0 0\n\
+                   cpu9 1 0 0 1 0 0 0 0 0 0\n\
+                   intr 123\n";
+        let t = parse_cpu_ticks(txt, 8);
+        assert_eq!(t.len(), 8);
+        assert_eq!(t[0], Some(CpuTicks { busy: 2, total: 10 }));
+        assert_eq!(t[3], Some(CpuTicks { busy: 4, total: 10 }));
+        assert_eq!(t[4], None);
+        assert_eq!(t[5], Some(CpuTicks { busy: 5, total: 10 })); // idle+iowait = 5
+        assert!(t[1].is_none() && t[2].is_none() && t[6].is_none() && t[7].is_none());
+        // cpu9 >= n_cores is dropped.
+    }
+
+    #[test]
+    fn test_parse_cpu_list_max() {
+        assert_eq!(parse_cpu_list_max("0-7\n"), Some(7));
+        assert_eq!(parse_cpu_list_max("0"), Some(0));
+        assert_eq!(parse_cpu_list_max("0-3,6,8-11"), Some(11));
+        assert_eq!(parse_cpu_list_max(""), None);
+    }
 
     #[test]
     fn test_parse_time_in_state() {

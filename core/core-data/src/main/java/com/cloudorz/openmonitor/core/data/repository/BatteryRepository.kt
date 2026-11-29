@@ -124,9 +124,14 @@ class BatteryRepository @Inject constructor(
             val raw = snap.batteryCurrentRaw
             val voltageUv = snap.batteryVoltageUv
             if (raw != null && raw != 0L && raw != Long.MIN_VALUE && voltageUv != null) {
-                calibration.autoDetectIfNeeded(
-                    rawPower = voltageUv.toLong() * raw,
-                )
+                // infer() assumes a discharge sample (it flips the sign so
+                // discharge reads negative); detecting while charging would
+                // lock in an inverted sign permanently.
+                if (snap.batteryStatusCode == BATTERY_STATUS_DISCHARGING) {
+                    calibration.autoDetectIfNeeded(
+                        rawPower = voltageUv.toLong() * raw,
+                    )
+                }
                 calibration.toMilliamps(raw).toInt()
             } else {
                 snap.batteryCurrentMa ?: base.currentMa
@@ -160,5 +165,7 @@ class BatteryRepository @Inject constructor(
     companion object {
         private const val PREFS_NAME = "om_battery"
         private const val KEY_RECORDING_ENABLED = "recording_enabled"
+        /** android.os.BatteryManager.BATTERY_STATUS_DISCHARGING */
+        private const val BATTERY_STATUS_DISCHARGING = 3
     }
 }

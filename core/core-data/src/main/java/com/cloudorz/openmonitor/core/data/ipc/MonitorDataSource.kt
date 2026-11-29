@@ -114,7 +114,7 @@ class MonitorDataSource @Inject constructor(
      *  0 → 1 we flip the daemon flag on; 1 → 0 flips it off. */
     private val thermalZoneSubs = AtomicInteger(0)
     private val procTopSubs = AtomicInteger(0)
-    private val threadsSubs = ConcurrentThreadsSubs()
+    private val threadsSubs = ConcurrentThreadsSubs { pid -> daemonClient.setTopics(threadsPid = pid) }
 
     /**
      * Stream of full thermal-zone lists. The first collector flips the
@@ -189,13 +189,12 @@ class MonitorDataSource @Inject constructor(
     /**
      * Stream of threads for the given pid. Only one pid can be sampled at a
      * time (the daemon topic is a single integer), so when multiple callers
-     * subscribe to *different* pids the most recent one wins. Callers that
-     * need a different pid should unsubscribe their old flow first and
-     * resubscribe — `flatMapLatest` in consumers handles this naturally.
+     * subscribe to *different* pids the most recent one wins: only the newest
+     * pid is sampled, and older subscribers get no emissions until theirs
+     * becomes active again (when the newer subscribers leave).
      */
     fun threadsForPid(pid: Int): Flow<List<ThreadInfo>> = flow {
-        val first = threadsSubs.add(pid)
-        if (first) daemonClient.setTopics(threadsPid = pid)
+        threadsSubs.add(pid)
         try {
             snapshots
                 .mapNotNull { snap ->
@@ -206,34 +205,40 @@ class MonitorDataSource @Inject constructor(
                 }
                 .collect { emit(it) }
         } finally {
-            val last = threadsSubs.remove(pid)
-            if (last) daemonClient.setTopics(threadsPid = 0)
+            threadsSubs.remove(pid)
         }
     }
 }
 
 /**
  * Tracks how many flows are subscribed to which pid's threads. Only one pid
- * is actually sampled at a time on the daemon (the topic is an int), but we
- * still ref-count to avoid toggling off while another consumer is watching
- * the same pid.
+ * is actually sampled at a time on the daemon (the topic is an int): the
+ * most recently added pid is active, and when its last subscriber leaves
+ * the most recently added remaining pid takes over (0 = off). [switchTo] is
+ * invoked under the lock so the daemon sees switches in state order.
  */
-private class ConcurrentThreadsSubs {
-    private val counts = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+internal class ConcurrentThreadsSubs(private val switchTo: (Int) -> Unit) {
+    // Insertion-ordered so the newest remaining pid is `keys.last()`.
+    private val counts = LinkedHashMap<Int, Int>()
+    private var active = 0
 
-    /** Returns true if this was the first subscriber for any pid. */
     @Synchronized
-    fun add(pid: Int): Boolean {
-        val wasEmpty = counts.isEmpty()
-        counts.merge(pid, 1) { a, b -> a + b }
-        return wasEmpty
+    fun add(pid: Int) {
+        // Re-insert so a re-subscribed pid counts as the newest.
+        val cur = counts.remove(pid) ?: 0
+        counts[pid] = cur + 1
+        if (active != pid) {
+            active = pid
+            switchTo(pid)
+        }
     }
 
-    /** Returns true if the removal drained the last subscriber across all pids. */
     @Synchronized
-    fun remove(pid: Int): Boolean {
-        val cur = counts[pid] ?: return counts.isEmpty()
+    fun remove(pid: Int) {
+        val cur = counts[pid] ?: return
         if (cur <= 1) counts.remove(pid) else counts[pid] = cur - 1
-        return counts.isEmpty()
+        if (pid != active || counts.containsKey(pid)) return
+        active = counts.keys.lastOrNull() ?: 0
+        switchTo(active)
     }
 }

@@ -46,6 +46,39 @@ pub fn extract_diag_log_bytes(buf: &[u8]) -> Option<&[u8]> {
     Some(&buf[USER_SPACE_DATA_WRAPPER_LEN..])
 }
 
+/// Per-entry header seen in front of the first log packet (bytes 12..20 of
+/// the wrapper). Assumed to repeat before each further batched packet.
+const PER_ENTRY_HEADER_LEN: usize = 8;
+
+/// Split the inner region of a USER_SPACE_DATA frame into individual DIAG
+/// log packets, each bounded by its own declared length.
+///
+/// Conservative: a packet must start with cmd_code 0x10 (LOG_F), either
+/// directly or after an 8-byte per-entry header. Anything that doesn't
+/// match is left unconsumed and returned as the trailing remainder so the
+/// caller can log it — we never dispatch unparsed bytes as a packet.
+pub fn split_log_packets(inner: &[u8]) -> (Vec<&[u8]>, &[u8]) {
+    let mut out = Vec::new();
+    let mut rest = inner;
+    loop {
+        if !out.is_empty()
+            && rest.first() != Some(&0x10)
+            && rest.get(PER_ENTRY_HEADER_LEN) == Some(&0x10)
+        {
+            rest = &rest[PER_ENTRY_HEADER_LEN..];
+        }
+        if rest.first() != Some(&0x10) {
+            break;
+        }
+        // TooShort → leave the bytes as remainder.
+        let Ok(pkt) = crate::diag_log::LogPacket::parse(rest) else { break };
+        let n = pkt.wire_len();
+        out.push(&rest[..n]);
+        rest = &rest[n..];
+    }
+    (out, rest)
+}
+
 // The control commands (clear-mask / lifecycle / switch-logging / DCI
 // register) are generic diag-router protocol — same bytes for any client,
 // not vendor-specific data. We spell them out as literals rather than
@@ -147,6 +180,41 @@ mod tests {
         let inner = extract_diag_log_bytes(&buf).expect("strip");
         assert_eq!(inner[0], 0x10);
         assert_eq!(u16::from_le_bytes([inner[6], inner[7]]), 0xB181);
+    }
+
+    fn synth_log(code: u16, payload: &[u8]) -> Vec<u8> {
+        let item_len = (12 + payload.len()) as u16;
+        let mut b = vec![0x10, 0x00];
+        b.extend_from_slice(&item_len.to_le_bytes());
+        b.extend_from_slice(&item_len.to_le_bytes());
+        b.extend_from_slice(&code.to_le_bytes());
+        b.extend_from_slice(&[0u8; 8]);
+        b.extend_from_slice(payload);
+        b
+    }
+
+    #[test]
+    fn split_two_batched_packets_and_padding() {
+        let mut inner = synth_log(0xB0EC, &[0x07, 0x42]);
+        inner.extend(synth_log(0xB0C0, &[0xAA, 0xBB, 0xCC]));
+        inner.extend_from_slice(&[0x00, 0x00, 0x00]); // padding
+        let (pkts, rest) = split_log_packets(&inner);
+        assert_eq!(pkts.len(), 2);
+        assert_eq!(u16::from_le_bytes([pkts[0][6], pkts[0][7]]), 0xB0EC);
+        assert_eq!(&pkts[0][16..], &[0x07, 0x42]);
+        assert_eq!(u16::from_le_bytes([pkts[1][6], pkts[1][7]]), 0xB0C0);
+        assert_eq!(rest, &[0x00, 0x00, 0x00]);
+    }
+
+    #[test]
+    fn split_skips_per_entry_header_between_packets() {
+        let mut inner = synth_log(0xB0EC, &[0x07, 0x42]);
+        inner.extend_from_slice(&[0x98, 0x01, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00]);
+        inner.extend(synth_log(0xB0ED, &[0x07, 0x41]));
+        let (pkts, rest) = split_log_packets(&inner);
+        assert_eq!(pkts.len(), 2);
+        assert_eq!(u16::from_le_bytes([pkts[1][6], pkts[1][7]]), 0xB0ED);
+        assert!(rest.is_empty());
     }
 
     #[test]

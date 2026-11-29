@@ -23,11 +23,16 @@ import com.cloudorz.openmonitor.feature.keyattestation.keystore.ShizukuKeyStoreM
 import com.google.common.io.BaseEncoding
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import android.net.Uri
 import java.io.ByteArrayInputStream
@@ -140,6 +145,19 @@ class KeyAttestationViewModel @Inject constructor(
     )
     val settings: StateFlow<AttestationSettings> = _settings
 
+    // Single attestation/load job slot. Every run shares the same keystore
+    // aliases, so a new run cancels the previous one and waits on
+    // [keystoreMutex] until it has left its (non-cancellable) keystore calls.
+    private var attestJob: Job? = null
+    private val keystoreMutex = Mutex()
+    // Set by [reset]; consumed by the next attestation run under the mutex.
+    @Volatile private var pendingKeyReset = false
+
+    // Stores the last successfully parsed cert chain for Save-to-File.
+    private var currentCerts: List<X509Certificate> = emptyList()
+
+    // Declared above so the job slot, mutex and cache are initialised
+    // before the first run is launched.
     init {
         performAttestation()
     }
@@ -171,23 +189,30 @@ class KeyAttestationViewModel @Inject constructor(
 
     /** Delete the persistent attest key (both local and remote) so it's regenerated on next run. */
     fun reset() {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val keyStore = KeyStore.getInstance("AndroidKeyStore")
-                keyStore.load(null)
-                listOf("openmonitor_attestation_persistent", "openmonitor_attestation_tmp")
-                    .filter { keyStore.containsAlias(it) }
-                    .forEach { keyStore.deleteEntry(it) }
-            } catch (e: Exception) {
-                Log.w("OM-KeyAttestation", "reset: failed to delete local keys", e)
+        // The deletion runs inside the next attestation job under
+        // [keystoreMutex], so it can't delete a key another run is between
+        // generate and getCertificateChain on. It is a flag rather than a
+        // per-job action so a run that supersedes this one before it got the
+        // lock still performs the requested reset.
+        pendingKeyReset = true
+        performAttestation()
+    }
+
+    private fun deleteAttestKeys() {
+        try {
+            val keyStore = KeyStore.getInstance("AndroidKeyStore")
+            keyStore.load(null)
+            listOf("openmonitor_attestation_persistent", "openmonitor_attestation_tmp")
+                .filter { keyStore.containsAlias(it) }
+                .forEach { keyStore.deleteEntry(it) }
+        } catch (e: Exception) {
+            Log.w("OM-KeyAttestation", "reset: failed to delete local keys", e)
+        }
+        // Also clear from remote Shizuku keystore if connected
+        ShizukuKeyStoreManager.remoteKeyStore.value?.let { remote ->
+            try { remote.deleteAllEntries() } catch (e: Exception) {
+                Log.w("OM-KeyAttestation", "reset: failed to delete remote keys", e)
             }
-            // Also clear from remote Shizuku keystore if connected
-            ShizukuKeyStoreManager.remoteKeyStore.value?.let { remote ->
-                try { remote.deleteAllEntries() } catch (e: Exception) {
-                    Log.w("OM-KeyAttestation", "reset: failed to delete remote keys", e)
-                }
-            }
-            performAttestation()
         }
     }
 
@@ -236,103 +261,127 @@ class KeyAttestationViewModel @Inject constructor(
 
     /** Load a certificate chain from a file and display the attestation info (read-only). */
     fun loadCerts(uri: Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
-            _uiState.value = AttestationUiState(isLoading = true)
-            try {
-                RootPublicKey.init(appContext)
-                RevocationList.init(appContext)
-                val factory = CertificateFactory.getInstance("X.509")
-                val certs: List<X509Certificate> = appContext.contentResolver
-                    .openInputStream(uri)?.use { input ->
-                        // Try cert list first, fall back to cert path
-                        try {
-                            @Suppress("UNCHECKED_CAST")
-                            factory.generateCertificates(input) as Collection<X509Certificate>
-                        } catch (_: Exception) {
-                            appContext.contentResolver.openInputStream(uri)?.use { input2 ->
+        // Supersede any running attestation so it can't overwrite the loaded chain.
+        attestJob?.cancel()
+        attestJob = viewModelScope.launch(Dispatchers.IO) {
+            keystoreMutex.withLock {
+                ensureActive()
+                _uiState.value = AttestationUiState(isLoading = true)
+                try {
+                    RootPublicKey.init(appContext)
+                    RevocationList.init(appContext)
+                    val factory = CertificateFactory.getInstance("X.509")
+                    val certs: List<X509Certificate> = appContext.contentResolver
+                        .openInputStream(uri)?.use { input ->
+                            // Try cert list first, fall back to cert path
+                            try {
                                 @Suppress("UNCHECKED_CAST")
-                                factory.generateCertPath(input2).certificates as List<X509Certificate>
-                            } ?: emptyList()
-                        }
-                    }?.toList() ?: emptyList()
-                if (certs.isEmpty()) throw Exception("No certificates found in file")
-                currentCerts = certs
-                _uiState.value = parseCertsToUiState(certs, cfg = _settings.value)
-            } catch (e: Exception) {
-                Log.e("OM-KeyAttestation", "loadCerts failed", e)
-                _uiState.value = AttestationUiState(isLoading = false, error = e.message ?: "Load failed")
+                                factory.generateCertificates(input) as Collection<X509Certificate>
+                            } catch (_: Exception) {
+                                appContext.contentResolver.openInputStream(uri)?.use { input2 ->
+                                    @Suppress("UNCHECKED_CAST")
+                                    factory.generateCertPath(input2).certificates as List<X509Certificate>
+                                } ?: emptyList()
+                            }
+                        }?.toList() ?: emptyList()
+                    if (certs.isEmpty()) throw Exception("No certificates found in file")
+                    ensureActive()
+                    currentCerts = certs
+                    _uiState.value = parseCertsToUiState(certs, cfg = _settings.value)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    ensureActive()
+                    Log.e("OM-KeyAttestation", "loadCerts failed", e)
+                    _uiState.value = AttestationUiState(isLoading = false, error = e.message ?: "Load failed")
+                }
             }
         }
     }
 
-    // Stores the last successfully parsed cert chain for Save-to-File.
-    private var currentCerts: List<X509Certificate> = emptyList()
-
+    /**
+     * Run attestation, superseding any run in flight. A pending [reset]
+     * deletes the keys under [keystoreMutex] before key generation.
+     */
     private fun performAttestation() {
-        viewModelScope.launch(Dispatchers.IO) {
-            _uiState.value = AttestationUiState(isLoading = true, loadingStepResId = R.string.ka_loading_init)
-            _settings.value = _settings.value.copy(
-                isShizukuAvailable = permissionManager.isShizukuAvailableSync()
-            )
-            val cfg = _settings.value
+        attestJob?.cancel()
+        attestJob = viewModelScope.launch(Dispatchers.IO) {
+            keystoreMutex.withLock {
+                ensureActive()
+                if (pendingKeyReset) {
+                    pendingKeyReset = false
+                    deleteAttestKeys()
+                }
+                _uiState.value = AttestationUiState(isLoading = true, loadingStepResId = R.string.ka_loading_init)
+                _settings.value = _settings.value.copy(
+                    isShizukuAvailable = permissionManager.isShizukuAvailableSync()
+                )
+                val cfg = _settings.value
 
-            try {
-                // Step 1: Initialize root public keys
-                _uiState.value = _uiState.value.copy(loadingStepResId = R.string.ka_loading_root_keys)
-                RootPublicKey.init(appContext)
+                try {
+                    // Step 1: Initialize root public keys
+                    _uiState.value = _uiState.value.copy(loadingStepResId = R.string.ka_loading_root_keys)
+                    RootPublicKey.init(appContext)
 
-                // Step 2: Fetch/load revocation list (network timeout = 5s, hard-enforced)
-                _uiState.value = _uiState.value.copy(loadingStepResId = R.string.ka_loading_revocation)
-                val freshCache = RevocationList.initLocal(appContext)
-                if (!freshCache) {
-                    val timeoutMs = RevocationList.NETWORK_TIMEOUT_MS.toLong()
-                    val fetchJob = launch(Dispatchers.IO) { RevocationList.refresh() }
-                    val countdownJob = launch {
-                        val startNs = System.nanoTime()
-                        while (fetchJob.isActive) {
-                            val elapsed = (System.nanoTime() - startNs) / 1_000_000L
-                            val remain = ((timeoutMs - elapsed + 999L) / 1000L).toInt().coerceAtLeast(0)
-                            _uiState.value = _uiState.value.copy(loadingCountdownSec = remain)
-                            if (remain == 0) break
-                            kotlinx.coroutines.delay(250)
+                    // Step 2: Fetch/load revocation list (network timeout = 5s, hard-enforced)
+                    _uiState.value = _uiState.value.copy(loadingStepResId = R.string.ka_loading_revocation)
+                    val freshCache = RevocationList.initLocal(appContext)
+                    if (!freshCache) {
+                        val timeoutMs = RevocationList.NETWORK_TIMEOUT_MS.toLong()
+                        val fetchJob = launch(Dispatchers.IO) { RevocationList.refresh() }
+                        val countdownJob = launch {
+                            val startNs = System.nanoTime()
+                            while (fetchJob.isActive) {
+                                val elapsed = (System.nanoTime() - startNs) / 1_000_000L
+                                val remain = ((timeoutMs - elapsed + 999L) / 1000L).toInt().coerceAtLeast(0)
+                                _uiState.value = _uiState.value.copy(loadingCountdownSec = remain)
+                                if (remain == 0) break
+                                kotlinx.coroutines.delay(250)
+                            }
                         }
+                        withTimeoutOrNull(timeoutMs) { fetchJob.join() }
+                        if (fetchJob.isActive) {
+                            RevocationList.abortFetch()
+                            fetchJob.cancel()
+                        }
+                        countdownJob.cancel()
                     }
-                    withTimeoutOrNull(timeoutMs) { fetchJob.join() }
-                    if (fetchJob.isActive) {
-                        RevocationList.abortFetch()
-                        fetchJob.cancel()
+                    _uiState.value = _uiState.value.copy(loadingCountdownSec = -1)
+
+                    // Step 3: Generate attestation key
+                    _uiState.value = _uiState.value.copy(loadingStepResId = R.string.ka_loading_keygen)
+                    val alias = "openmonitor_attestation_tmp"
+                    val attestKeyAlias = "openmonitor_attestation_persistent"
+                    val doAttestKey = cfg.hasAttestKey && cfg.useAttestKey
+                    val useShizukuService = cfg.useShizuku && cfg.isShizukuAvailable
+
+                    val remoteService: IKeyAttestKeyStore? = if (useShizukuService) {
+                        _uiState.value = _uiState.value.copy(loadingStepResId = R.string.ka_loading_shizuku)
+                        withTimeoutOrNull(5_000L) {
+                            ShizukuKeyStoreManager.remoteKeyStore.first { it != null }
+                        }
+                    } else null
+
+                    val certs: List<X509Certificate> = if (remoteService != null) {
+                        performRemoteAttestation(remoteService, alias, attestKeyAlias, doAttestKey, cfg.useStrongBox)
+                    } else {
+                        performLocalAttestation(alias, attestKeyAlias, doAttestKey, cfg)
                     }
-                    countdownJob.cancel()
+
+                    // Step 4: Parse certificates
+                    _uiState.value = _uiState.value.copy(loadingStepResId = R.string.ka_loading_parsing)
+                    // Keystore calls block and ignore cancellation; drop the
+                    // result if a newer run superseded this one meanwhile.
+                    ensureActive()
+                    currentCerts = certs
+                    _uiState.value = parseCertsToUiState(certs, cfg)
+                } catch (e: CancellationException) {
+                    throw e // a superseded run must not publish an error
+                } catch (e: Exception) {
+                    ensureActive()
+                    Log.e("OM-KeyAttestation", "Attestation failed", e)
+                    _uiState.value = AttestationUiState(isLoading = false, error = e.message ?: "Unknown error")
                 }
-                _uiState.value = _uiState.value.copy(loadingCountdownSec = -1)
-
-                // Step 3: Generate attestation key
-                _uiState.value = _uiState.value.copy(loadingStepResId = R.string.ka_loading_keygen)
-                val alias = "openmonitor_attestation_tmp"
-                val attestKeyAlias = "openmonitor_attestation_persistent"
-                val doAttestKey = cfg.hasAttestKey && cfg.useAttestKey
-                val useShizukuService = cfg.useShizuku && cfg.isShizukuAvailable
-
-                val remoteService: IKeyAttestKeyStore? = if (useShizukuService) {
-                    _uiState.value = _uiState.value.copy(loadingStepResId = R.string.ka_loading_shizuku)
-                    withTimeoutOrNull(5_000L) {
-                        ShizukuKeyStoreManager.remoteKeyStore.first { it != null }
-                    }
-                } else null
-
-                val certs: List<X509Certificate> = if (remoteService != null) {
-                    performRemoteAttestation(remoteService, alias, attestKeyAlias, doAttestKey, cfg.useStrongBox)
-                } else {
-                    performLocalAttestation(alias, attestKeyAlias, doAttestKey, cfg)
-                }
-
-                // Step 4: Parse certificates
-                _uiState.value = _uiState.value.copy(loadingStepResId = R.string.ka_loading_parsing)
-                currentCerts = certs
-                _uiState.value = parseCertsToUiState(certs, cfg)
-            } catch (e: Exception) {
-                Log.e("OM-KeyAttestation", "Attestation failed", e)
-                _uiState.value = AttestationUiState(isLoading = false, error = e.message ?: "Unknown error")
             }
         }
     }
@@ -348,7 +397,14 @@ class KeyAttestationViewModel @Inject constructor(
         val attestation = certInfoList.firstOrNull { it.attestation != null }?.attestation
             ?: throw Exception("No attestation extension found in certificate chain")
 
-        val isTrusted = certInfoList.all { it.status == CertificateInfo.CERT_NORMAL }
+        // CertificateInfo.parse walks root -> leaf, so index 0 is the root and
+        // the only entry whose issuer is resolved. A self-signed root always
+        // verifies against itself, so signature/validity checks alone would
+        // trust any root (incl. a file-loaded or software AOSP one); also
+        // require a known hardware-backed root key.
+        val rootIssuer = certInfoList.firstOrNull()?.issuer ?: RootPublicKey.Status.NULL
+        val isTrusted = certInfoList.all { it.status == CertificateInfo.CERT_NORMAL } &&
+            rootIssuer in HARDWARE_ROOTS
 
         val df = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
         val certChainItems = certInfoList.mapIndexed { index, info ->
@@ -356,7 +412,7 @@ class KeyAttestationViewModel @Inject constructor(
             val revEntry = if (info.status == CertificateInfo.CERT_REVOKED) {
                 RevocationList.get(cert.serialNumber)
             } else null
-            val issuerTag = if (index == certInfoList.lastIndex &&
+            val issuerTag = if (index == 0 &&
                 info.issuer != RootPublicKey.Status.UNKNOWN &&
                 info.issuer != RootPublicKey.Status.NULL
             ) info.issuer.name else null
@@ -407,7 +463,7 @@ class KeyAttestationViewModel @Inject constructor(
             revocationLastFetchMs = RevocationList.getLastFetchTime(),
             revocationCacheExpiryMs = RevocationList.getCacheExpiryTime(),
             revocationSource = RevocationList.getSource(),
-            rootCertIssuer = certChainItems.lastOrNull()?.issuerTag,
+            rootCertIssuer = certChainItems.firstOrNull()?.issuerTag,
             certChainInfo = certChainItems,
             authFields = hwFields + swFields,
             hasStrongBox = cfg.hasStrongBox,
@@ -632,5 +688,15 @@ class KeyAttestationViewModel @Inject constructor(
     private fun formatPatchLevel(v: Int): String {
         if (v == 0) return "0"
         return "${v / 100}-${(v % 100).toString().padStart(2, '0')}"
+    }
+
+    private companion object {
+        /** Root keys that anchor a hardware-backed (TEE/StrongBox) chain. */
+        val HARDWARE_ROOTS = setOf(
+            RootPublicKey.Status.GOOGLE,
+            RootPublicKey.Status.GOOGLE_RKP,
+            RootPublicKey.Status.KNOX,
+            RootPublicKey.Status.OEM,
+        )
     }
 }

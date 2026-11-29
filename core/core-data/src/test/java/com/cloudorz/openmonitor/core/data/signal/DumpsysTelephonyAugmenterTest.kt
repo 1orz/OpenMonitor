@@ -44,7 +44,7 @@ class DumpsysTelephonyAugmenterTest {
               mCellBandwidths=[100000,20000]
         """.trimIndent()
 
-        val out = augmenter(sample).augment()
+        val out = augmenter(sample).augment()?.get(0)
         assertNotNull(out)
         assertEquals("CONNECTED", out!!.nrState)
         assertEquals(NrFrequencyRange.MID, out.nrFrequencyRange)
@@ -72,7 +72,7 @@ class DumpsysTelephonyAugmenterTest {
             "4" to NrFrequencyRange.MMWAVE,
         )) {
             val sample = "mNrState=NOT_RESTRICTED\nmNrFrequencyRange=$raw\n"
-            val out = augmenter(sample).augment()
+            val out = augmenter(sample).augment()?.get(0)
             assertEquals("for raw=$raw", expected, out?.nrFrequencyRange)
         }
     }
@@ -86,7 +86,7 @@ class DumpsysTelephonyAugmenterTest {
               {mConnectionStatus=PrimaryServing,mCellBandwidthDownlinkKhz=100000,mCellBandwidthUplinkKhz=100000,mNetworkType=NR,mFrequencyRange=2,mDownlinkChannelNumber=633984,mUplinkChannelNumber=633984,mPhysicalCellId=776,mBand=78}
             }
         """.trimIndent()
-        val out = augmenter(sample).augment()
+        val out = augmenter(sample).augment()?.get(0)
         assertNotNull(out)
         val pcc = out!!.physicalChannels.first()
         assertEquals(776, pcc.pci)
@@ -105,7 +105,7 @@ class DumpsysTelephonyAugmenterTest {
         val sample = """
             mPhysicalChannelConfigs=[PhysicalChannelConfig: {mConnectionStatus=PrimaryServing,mPhysicalCellId=7,mBand=41,mCellBandwidthDownlinkKhz=15000,mNetworkType=LTE}]
         """.trimIndent()
-        val out = augmenter(sample).augment()
+        val out = augmenter(sample).augment()?.get(0)
         assertNotNull(out)
         assertEquals(1, out!!.physicalChannels.size)
         assertEquals(7, out.physicalChannels[0].pci)
@@ -119,7 +119,7 @@ class DumpsysTelephonyAugmenterTest {
             TelephonyRegistry:
               mNrState=NONE
         """.trimIndent()
-        val out = augmenter(sample).augment()
+        val out = augmenter(sample).augment()?.get(0)
         assertNotNull(out)
         assertEquals("NONE", out!!.nrState)
         assertNull(out.nrFrequencyRange)
@@ -127,6 +127,33 @@ class DumpsysTelephonyAugmenterTest {
         assertNull(out.isUsingCa)
         assertTrue(out.physicalChannels.isEmpty())
         assertTrue(out.cellBandwidthsKhz.isEmpty())
+    }
+
+    @Test
+    fun `splits multi-SIM dump per phone id`() = runTest {
+        // Data on SIM2: Phone 1 carries the NR CA list, Phone 0 is LTE-only.
+        val sample = """
+            last known state:
+              Phone Id=0
+                mNrState=NONE
+                mPhysicalChannelConfigs=[]
+                mCellBandwidths=[20000]
+              Phone Id=1
+                mNrState=CONNECTED
+                mPhysicalChannelConfigs=[{mConnectionStatus=PrimaryServing,mPhysicalCellId=776,mBand=78,mCellBandwidthDownlinkKhz=100000,mNetworkType=NR}, {mConnectionStatus=SecondaryServing,mPhysicalCellId=12,mBand=41,mCellBandwidthDownlinkKhz=60000,mNetworkType=NR}]
+                mCellBandwidths=[100000,60000]
+        """.trimIndent()
+        val out = augmenter(sample).augment()
+        assertNotNull(out)
+        assertEquals(setOf(0, 1), out!!.keys)
+        val phone0 = out.getValue(0)
+        assertEquals("NONE", phone0.nrState)
+        assertTrue(phone0.physicalChannels.isEmpty())
+        assertEquals(listOf(20000), phone0.cellBandwidthsKhz)
+        val phone1 = out.getValue(1)
+        assertEquals("CONNECTED", phone1.nrState)
+        assertEquals(listOf(78, 41), phone1.physicalChannels.map { it.band })
+        assertEquals(listOf(100000, 60000), phone1.cellBandwidthsKhz)
     }
 
     @Test
@@ -141,7 +168,7 @@ class DumpsysTelephonyAugmenterTest {
     @Test
     fun `garbage input is fail-soft and yields zero fields`() = runTest {
         val sample = "completely unrelated text 12345 ###"
-        val out = augmenter(sample).augment()
+        val out = augmenter(sample).augment()?.get(0)
         assertNotNull(out)
         assertNull(out!!.nrState)
         assertNull(out.nrFrequencyRange)
@@ -152,7 +179,7 @@ class DumpsysTelephonyAugmenterTest {
     @Test
     fun `cellBandwidths handles whitespace`() = runTest {
         val sample = "mCellBandwidths=[ 100000 , 20000 , 5000 ]"
-        val out = augmenter(sample).augment()
+        val out = augmenter(sample).augment()?.get(0)
         assertEquals(listOf(100000, 20000, 5000), out!!.cellBandwidthsKhz)
     }
 
@@ -162,7 +189,7 @@ class DumpsysTelephonyAugmenterTest {
         // 8 Elite) prints `isUsingCarrierAggregation=` with no `m` prefix.
         val sample =
             "mServiceState={..., isUsingCarrierAggregation=false, mArfcnRsrpBoost=0, ...}"
-        val out = augmenter(sample).augment()
+        val out = augmenter(sample).augment()?.get(0)
         assertEquals(false, out!!.isUsingCa)
     }
 
@@ -173,7 +200,7 @@ class DumpsysTelephonyAugmenterTest {
             "mPhysicalChannelConfigs=[{mConnectionStatus=PrimaryServing," +
                 "mNetworkType=NR,mFrequencyRange=MID,mDownlinkChannelNumber=633984," +
                 "mPhysicalCellId=776,mBand=78}]"
-        val out = augmenter(sample).augment()
+        val out = augmenter(sample).augment()?.get(0)
         val pcc = out!!.physicalChannels.single()
         assertEquals(2, pcc.frequencyRange)
         assertEquals(78, pcc.band)
@@ -189,7 +216,7 @@ class DumpsysTelephonyAugmenterTest {
                 "mFrequencyRange=UNKNOWN,mDownlinkChannelNumber=0,mUplinkChannelNumber=0," +
                 "mContextIds=[0, 0],mPhysicalCellId=0,mBand=0,mDownlinkFrequency=0," +
                 "mUplinkFrequency=0}]"
-        val out = augmenter(sample).augment()
+        val out = augmenter(sample).augment()?.get(0)
         assertTrue(out!!.physicalChannels.isEmpty())
     }
 
@@ -200,7 +227,7 @@ class DumpsysTelephonyAugmenterTest {
             "mPhysicalChannelConfigs=[{mConnectionStatus=PrimaryServing,mNetworkType=NR," +
                 "mCellBandwidthDownlinkKhz=0,mDownlinkChannelNumber=633984," +
                 "mPhysicalCellId=776,mBand=78}]"
-        val out = augmenter(sample).augment()
+        val out = augmenter(sample).augment()?.get(0)
         assertEquals(1, out!!.physicalChannels.size)
         assertEquals(78, out.physicalChannels[0].band)
     }

@@ -10,7 +10,16 @@ import com.cloudorz.openmonitor.core.common.logging.Log
 import android.widget.RemoteViews
 import com.cloudorz.openmonitor.MainActivity
 import com.cloudorz.openmonitor.R
+import com.cloudorz.openmonitor.core.data.datasource.AggregatedMonitorDataSource
+import com.cloudorz.openmonitor.core.model.monitor.MonitorSnapshot
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import kotlin.math.roundToInt
 
 class MonitorWidgetProvider : AppWidgetProvider() {
 
@@ -34,10 +43,11 @@ class MonitorWidgetProvider : AppWidgetProvider() {
     }
 
     /**
-     * updateWidget() reads /proc/stat (with a 200 ms sample window), /proc/meminfo
-     * and up to 21 thermal-zone files. onUpdate/onReceive run on the main thread,
-     * so doing that work inline blocks the UI for ≥200 ms and risks an ANR. Hop to
-     * a background thread via goAsync() and finish() the broadcast when done.
+     * Pulls one snapshot from the daemon-backed [AggregatedMonitorDataSource]
+     * (the app can't read /proc/stat or most thermal zones itself on API 26+)
+     * and /proc/meminfo as a memory fallback. onUpdate/onReceive run on the
+     * main thread, so hop to a background thread via goAsync() and finish()
+     * the broadcast when done.
      */
     private fun refreshAsync(
         context: Context,
@@ -46,10 +56,22 @@ class MonitorWidgetProvider : AppWidgetProvider() {
     ) {
         if (appWidgetIds.isEmpty()) return
         val pendingResult = goAsync()
+        val appContext = context.applicationContext
         Thread {
             try {
+                val snapshot = try {
+                    val dataSource = EntryPointAccessors.fromApplication(
+                        appContext,
+                        WidgetEntryPoint::class.java,
+                    ).aggregatedMonitorDataSource()
+                    // Stay well inside the goAsync() budget (~10 s).
+                    runBlocking { withTimeoutOrNull(SNAPSHOT_TIMEOUT_MS) { dataSource.collectSnapshot() } }
+                } catch (e: Exception) {
+                    Log.d(TAG, "widget snapshot failed", e)
+                    null
+                }
                 for (appWidgetId in appWidgetIds) {
-                    updateWidget(context, appWidgetManager, appWidgetId)
+                    updateWidget(appContext, appWidgetManager, appWidgetId, snapshot)
                 }
             } catch (e: Exception) {
                 Log.d(TAG, "widget refresh failed", e)
@@ -59,33 +81,49 @@ class MonitorWidgetProvider : AppWidgetProvider() {
         }.start()
     }
 
+    @EntryPoint
+    @InstallIn(SingletonComponent::class)
+    interface WidgetEntryPoint {
+        fun aggregatedMonitorDataSource(): AggregatedMonitorDataSource
+    }
+
     companion object {
         private const val TAG = "OM-MonitorWidgetProvider"
+        private const val SNAPSHOT_TIMEOUT_MS = 3_000L
+
+        /** Sent as an explicit-component broadcast (FloatMonitorService pushes it
+         *  periodically while it runs and widgets exist). */
         const val ACTION_REFRESH = "com.cloudorz.openmonitor.WIDGET_REFRESH"
 
         fun updateWidget(
             context: Context,
             appWidgetManager: AppWidgetManager,
             appWidgetId: Int,
+            snapshot: MonitorSnapshot?,
         ) {
             val views = RemoteViews(context.packageName, R.layout.widget_monitor)
 
-            // Read CPU load from /proc/stat
-            val cpuLoad = readCpuLoad()
+            // CPU load / temperature come from the daemon; "--" when it isn't running.
+            val cpuLoad = snapshot?.cpuLoadPercent?.roundToInt()?.coerceIn(0, 100)
             views.setTextViewText(
                 R.id.widget_cpu_value,
-                if (cpuLoad >= 0) "${cpuLoad}%" else "--%"
+                if (cpuLoad != null) "${cpuLoad}%" else "--%"
             )
 
-            // Read CPU temperature
-            val temp = readCpuTemperature()
+            val temp = snapshot?.cpuTempCelsius?.roundToInt()
             views.setTextViewText(
                 R.id.widget_temp_value,
                 if (temp != null) "${temp}°C" else "--°C"
             )
 
-            // Read memory usage
-            val memPercent = readMemoryUsagePercent()
+            // Memory: daemon value if present, else /proc/meminfo (readable by apps).
+            val used = snapshot?.memUsedMb
+            val total = snapshot?.memTotalMb
+            val memPercent = if (used != null && total != null && total > 0) {
+                (used.toLong() * 100 / total).toInt().coerceIn(0, 100)
+            } else {
+                readMemoryUsagePercent()
+            }
             views.setTextViewText(
                 R.id.widget_mem_value,
                 if (memPercent >= 0) "${memPercent}%" else "--%"
@@ -104,58 +142,6 @@ class MonitorWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.widget_mem_value, pendingIntent)
 
             appWidgetManager.updateAppWidget(appWidgetId, views)
-        }
-
-        private fun readCpuLoad(): Int {
-            return try {
-                val lines1 = File("/proc/stat").readLines()
-                val cpu1 = parseCpuLine(lines1.first { it.startsWith("cpu ") })
-                Thread.sleep(200)
-                val lines2 = File("/proc/stat").readLines()
-                val cpu2 = parseCpuLine(lines2.first { it.startsWith("cpu ") })
-
-                val idle1 = cpu1[3] + cpu1[4]
-                val idle2 = cpu2[3] + cpu2[4]
-                val total1 = cpu1.sum()
-                val total2 = cpu2.sum()
-                val totalDiff = (total2 - total1).toDouble()
-                val idleDiff = (idle2 - idle1).toDouble()
-                if (totalDiff > 0) ((totalDiff - idleDiff) / totalDiff * 100).toInt().coerceIn(0, 100)
-                else -1
-            } catch (e: Exception) {
-                Log.d(TAG, "readCpuLoad failed", e)
-                -1
-            }
-        }
-
-        private fun parseCpuLine(line: String): LongArray {
-            return line.trim().split("\\s+".toRegex())
-                .drop(1)
-                .map { it.toLongOrNull() ?: 0L }
-                .toLongArray()
-        }
-
-        private fun readCpuTemperature(): Int? {
-            return try {
-                for (i in 0..20) {
-                    val typeFile = File("/sys/class/thermal/thermal_zone$i/type")
-                    if (!typeFile.exists() || !typeFile.canRead()) continue
-                    val type = typeFile.readText().trim()
-                    if (type.contains("cpu", ignoreCase = true) ||
-                        type.contains("tsens_tz_sensor", ignoreCase = true) ||
-                        type.contains("mtktscpu", ignoreCase = true)
-                    ) {
-                        val tempFile = File("/sys/class/thermal/thermal_zone$i/temp")
-                        if (!tempFile.canRead()) continue
-                        val raw = tempFile.readText().trim().toIntOrNull() ?: continue
-                        return if (raw > 1000) raw / 1000 else raw
-                    }
-                }
-                null
-            } catch (e: Exception) {
-                Log.d(TAG, "readCpuTemperature failed", e)
-                null
-            }
         }
 
         private fun readMemoryUsagePercent(): Int {

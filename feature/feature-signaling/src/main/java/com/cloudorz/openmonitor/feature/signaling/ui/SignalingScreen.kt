@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -67,7 +68,7 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
 
 /**
  * Signaling tab root.
@@ -81,8 +82,8 @@ import kotlinx.coroutines.flow.filter
  *    auto-scroll only kicks in once a burst settles, and we use plain
  *    `scrollToItem` (no animation) — at this stream rate, animating each
  *    insert is what was killing fluidity.
- *  - The user pin-anchors auto-scroll: if they've manually scrolled away from
- *    the tail we leave them alone.
+ *  - The user pin-anchors auto-scroll: if they've dragged away from the tail
+ *    we leave them alone until they scroll back to the bottom.
  */
 @OptIn(ExperimentalMaterial3Api::class, FlowPreview::class)
 @Composable
@@ -90,6 +91,9 @@ fun SignalingScreen(
     viewModel: SignalingViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    // Raw (un-debounced) query — the text field must not lag behind typing
+    // while the filtered list in [state] catches up asynchronously.
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
@@ -99,18 +103,34 @@ fun SignalingScreen(
     // so swipe-out / swipe-back doesn't re-subscribe.
     LaunchedEffect(Unit) { viewModel.ensureSubscribed() }
 
-    // Auto-follow the tail — debounced so we don't fire animateScrollToItem
-    // hundreds of times per second under the live stream.
+    // Auto-follow the tail — debounced so we don't fire scrollToItem
+    // hundreds of times per second under the live stream. Triggered by the
+    // tail message's identity, not the list size: once the ring buffer is
+    // full every new frame evicts one from the head, so the size stays
+    // constant. Whether to follow is decided by the user's own drags, not
+    // by layout after the list changed (a burst larger than a few rows
+    // would otherwise look like "scrolled away").
+    var followTail by remember { mutableStateOf(true) }
+    val isDragged by listState.interactionSource.collectIsDraggedAsState()
     LaunchedEffect(listState) {
-        snapshotFlow { state.messages.size }
+        snapshotFlow { isDragged to listState.canScrollForward }
+            .collect { (dragging, canScrollForward) ->
+                if (dragging) {
+                    followTail = !canScrollForward
+                } else if (!canScrollForward) {
+                    // Reached the tail (e.g. a fling ended there) — resume.
+                    followTail = true
+                }
+            }
+    }
+    LaunchedEffect(listState) {
+        snapshotFlow { state.messages.lastOrNull()?.id }
+            .filterNotNull()
             .distinctUntilChanged()
-            .filter { it > 0 }
             .debounce(120L)
-            .collect { total ->
-                val layoutInfo = listState.layoutInfo
-                val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-                val atBottom = lastVisible >= total - 3
-                if (atBottom) {
+            .collect {
+                val total = state.messages.size
+                if (followTail && total > 0) {
                     // Plain scrollToItem is intentional: animate at 500fps is
                     // worse than no animation at all.
                     listState.scrollToItem(total - 1)
@@ -203,7 +223,7 @@ fun SignalingScreen(
                     onSelect = viewModel::setFilter,
                     direction = state.directionFilter,
                     onCycleDirection = viewModel::cycleDirectionFilter,
-                    searchActive = state.searchQuery.isNotEmpty() || searchExpanded,
+                    searchActive = searchQuery.isNotEmpty() || searchExpanded,
                     onToggleSearch = {
                         searchExpanded = !searchExpanded
                         if (!searchExpanded) viewModel.clearSearchQuery()
@@ -214,9 +234,9 @@ fun SignalingScreen(
                     clearEnabled = state.messages.isNotEmpty(),
                     onRefresh = viewModel::refresh,
                 )
-                if (searchExpanded || state.searchQuery.isNotEmpty()) {
+                if (searchExpanded || searchQuery.isNotEmpty()) {
                     SearchInputRow(
-                        query = state.searchQuery,
+                        query = searchQuery,
                         onQueryChange = viewModel::setSearchQuery,
                         onClose = {
                             viewModel.clearSearchQuery()
@@ -514,6 +534,8 @@ private fun RecordingChip(
     FilterChip(
         selected = state.isRecording,
         onClick = onToggle,
+        // Disabled while a start/stop RPC is in flight (see RecordingState.busy).
+        enabled = !state.busy,
         label = {
             val text = if (state.isRecording && elapsedText != null) {
                 "$activeLabel · $elapsedText"

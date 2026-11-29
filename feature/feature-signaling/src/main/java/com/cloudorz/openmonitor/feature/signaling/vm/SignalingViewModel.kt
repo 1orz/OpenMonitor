@@ -15,13 +15,21 @@ import com.cloudorz.openmonitor.core.model.signaling.RrcChannel
 import com.cloudorz.openmonitor.core.model.signaling.SignalingMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -100,6 +108,13 @@ data class RecordingState(
      * showing a snackbar.
      */
     val errorMessage: String? = null,
+    /**
+     * True while a start/stop RPC is in flight. The chip is disabled and
+     * [SignalingViewModel.toggleRecording] is a no-op until it clears, so a
+     * double-tap can't fire a second start that fails with "already
+     * running" and clobbers the first start's result.
+     */
+    val busy: Boolean = false,
 )
 
 /**
@@ -170,17 +185,31 @@ data class SignalingUiState(
         get() = selectedId?.let { id -> messages.firstOrNull { it.id == id } }
 }
 
+@OptIn(FlowPreview::class)
 @HiltViewModel
-class SignalingViewModel @Inject constructor(
+class SignalingViewModel internal constructor(
     private val dataSource: SignalingDataSource,
-    @param:ApplicationContext private val appContext: Context,
+    private val appContext: Context,
+    /** Runs the per-frame filter/search pass; injectable for tests. */
+    computeDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
+
+    @Inject
+    constructor(
+        dataSource: SignalingDataSource,
+        @ApplicationContext appContext: Context,
+    ) : this(dataSource, appContext, Dispatchers.Default)
 
     private val selectedId = MutableStateFlow<String?>(null)
     // Bundled filter criteria — family chip + direction toggle + free-text
     // search live in one flow so the combine block stays inside the
     // 5-flow ceiling.
     private val criteria = MutableStateFlow(FilterCriteria())
+    // Raw search text, bound synchronously to the text field. Only a
+    // debounced copy reaches [criteria] so typing doesn't re-filter the
+    // whole buffer on every keystroke.
+    private val rawQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = rawQuery.asStateFlow()
     private val recording = MutableStateFlow(RecordingState())
     private val selection = MutableStateFlow(SelectionState())
 
@@ -193,12 +222,13 @@ class SignalingViewModel @Inject constructor(
     ) { messages, currentSelectedId, currentCriteria, currentRecording, currentSelection ->
         // Dedupe defends against burst dupes (LazyColumn crashes on duplicate keys).
         val unique = messages.distinctBy { it.id }
+        val needle = currentCriteria.query.trim()
         // Apply chip + direction + query filters *after* dedupe so the
         // count chip totals remain consistent across filter switches.
         val visible = unique.filter { m ->
             currentCriteria.family.matches(m) &&
                 currentCriteria.direction.matches(m.direction) &&
-                matchesQuery(m, currentCriteria.query)
+                matchesQuery(m, needle)
         }
         val safeSelected = currentSelectedId?.takeIf { id -> visible.any { it.id == id } }
         // Drop selected ids that no longer exist (rolled out of the buffer)
@@ -218,11 +248,25 @@ class SignalingViewModel @Inject constructor(
             recording = currentRecording,
             selection = prunedSelection,
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = SignalingUiState(),
-    )
+    }
+        // Up to 3000 messages are re-filtered (and multi-KB decoded blobs
+        // searched) on every new frame — keep that off the main thread.
+        .flowOn(computeDispatcher)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = SignalingUiState(),
+        )
+
+    init {
+        viewModelScope.launch {
+            rawQuery
+                // Clearing applies immediately; typing settles first.
+                .debounce { if (it.isEmpty()) 0L else QUERY_DEBOUNCE_MS }
+                .distinctUntilChanged()
+                .collect { q -> criteria.update { it.copy(query = q) } }
+        }
+    }
 
     fun select(id: String?) {
         selectedId.value = id
@@ -242,13 +286,11 @@ class SignalingViewModel @Inject constructor(
     }
 
     fun setSearchQuery(value: String) {
-        criteria.value = criteria.value.copy(query = value)
+        rawQuery.value = value
     }
 
     fun clearSearchQuery() {
-        if (criteria.value.query.isNotEmpty()) {
-            criteria.value = criteria.value.copy(query = "")
-        }
+        rawQuery.value = ""
     }
 
     /**
@@ -293,16 +335,18 @@ class SignalingViewModel @Inject constructor(
      *
      * Coroutine-scoped on `viewModelScope` so the RPC outlives a quick
      * configuration-change recomposition. Concurrent presses are
-     * deduped via a busy-flag on the state object — pressing the chip
-     * twice in <5 s while the start request is still in-flight is a
-     * no-op.
+     * deduped via [RecordingState.busy] — pressing the chip again while
+     * a start/stop request is still in flight is a no-op.
      */
     fun toggleRecording() {
         val current = recording.value
+        if (current.busy) return
+        recording.update { it.copy(busy = true) }
         if (current.isRecording) {
-            val id = current.recordingId ?: return
             viewModelScope.launch {
-                dataSource.stopPcapRecording(id).fold(
+                // The daemon allows a single capture and its stop ignores the
+                // id, so a missing id must not strand an active recording.
+                dataSource.stopPcapRecording(current.recordingId.orEmpty()).fold(
                     onSuccess = { result ->
                         recording.value = RecordingState(
                             isRecording = false,
@@ -312,9 +356,9 @@ class SignalingViewModel @Inject constructor(
                     onFailure = { err ->
                         // Recording state stays "recording" on failure so the
                         // user can retry — but we surface the error.
-                        recording.value = current.copy(
-                            errorMessage = err.message ?: "unknown",
-                        )
+                        recording.update {
+                            it.copy(busy = false, errorMessage = err.message ?: "unknown")
+                        }
                     },
                 )
             }
@@ -329,9 +373,11 @@ class SignalingViewModel @Inject constructor(
                         )
                     },
                     onFailure = { err ->
-                        recording.value = current.copy(
-                            errorMessage = err.message ?: "unknown",
-                        )
+                        // Update the live state rather than writing back the
+                        // pre-launch snapshot.
+                        recording.update {
+                            it.copy(busy = false, errorMessage = err.message ?: "unknown")
+                        }
                     },
                 )
             }
@@ -344,11 +390,11 @@ class SignalingViewModel @Inject constructor(
      * don't re-show stale toasts.
      */
     fun clearLastRecording() {
-        recording.value = recording.value.copy(lastRecording = null)
+        recording.update { it.copy(lastRecording = null) }
     }
 
     fun clearError() {
-        recording.value = recording.value.copy(errorMessage = null)
+        recording.update { it.copy(errorMessage = null) }
     }
 
     // ---- Multi-select + export ----
@@ -456,21 +502,28 @@ class SignalingViewModel @Inject constructor(
     private suspend fun rehomePcapToDownloads(result: PcapRecordingResult): PcapRecordingResult {
         val fileName = result.path.substringAfterLast('/').ifEmpty { "openmonitor-capture.pcap" }
         return withContext(Dispatchers.IO) {
-            dataSource.readPcapExport(result.path).fold(
-                onSuccess = { bytes ->
-                    runCatching { writePcapToDownloads(fileName, bytes) }
-                        .map { display -> result.copy(path = display) }
-                        .getOrDefault(result)
-                },
-                onFailure = { result },
-            )
+            try {
+                dataSource.readPcapExport(result.path).fold(
+                    onSuccess = { bytes -> result.copy(path = writePcapToDownloads(fileName, bytes)) },
+                    onFailure = { result },
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                // Includes OutOfMemoryError: a long capture is buffered in
+                // full by the read-back, and an Error escaping here would
+                // crash the process from viewModelScope. The capture is
+                // still on the daemon side, so fall back to its path.
+                result
+            }
         }
     }
 
     /**
      * Write capture [bytes] into `Downloads/OpenMonitor/<fileName>` via
      * MediaStore (no storage permission needed on API 29+). Returns the
-     * user-facing relative path for the snackbar.
+     * user-facing relative path for the snackbar. On failure the pending
+     * row is deleted so no partial file is left in Downloads.
      */
     private fun writePcapToDownloads(fileName: String, bytes: ByteArray): String {
         val relativeDir = Environment.DIRECTORY_DOWNLOADS + "/OpenMonitor"
@@ -483,11 +536,16 @@ class SignalingViewModel @Inject constructor(
         }
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             ?: error("MediaStore.Downloads.insert returned null")
-        resolver.openOutputStream(uri, "w")?.use { it.write(bytes) }
-            ?: error("MediaStore openOutputStream returned null")
-        values.clear()
-        values.put(MediaStore.Downloads.IS_PENDING, 0)
-        resolver.update(uri, values, null, null)
+        try {
+            resolver.openOutputStream(uri, "w")?.use { it.write(bytes) }
+                ?: error("MediaStore openOutputStream returned null")
+            values.clear()
+            values.put(MediaStore.Downloads.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+        } catch (t: Throwable) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw t
+        }
         return "$relativeDir/$fileName"
     }
 
@@ -586,6 +644,9 @@ class SignalingViewModel @Inject constructor(
          * daemon does not need extra SELinux contexts to land the file.
          */
         const val DEFAULT_RECORDING_DIR: String = "/data/local/tmp/openmonitor-pcap/"
+
+        /** Quiet period before a typed search query re-filters the list. */
+        private const val QUERY_DEBOUNCE_MS: Long = 150L
     }
 
     // NOTE: subscription lifecycle (start/stop) is owned by the section-level
@@ -606,18 +667,16 @@ private data class FilterCriteria(
 /**
  * Free-text search across the user-visible fields of a message: the
  * decoded summary (`messageName`), log-code name + hex, PDU hex, and the
- * decoded JSON / SIP text. Case-insensitive substring; empty query
- * always matches.
+ * decoded JSON / SIP text. Case-insensitive substring; empty [needle]
+ * always matches. [needle] must already be trimmed. Uses
+ * `contains(ignoreCase)` rather than `lowercase()` so the multi-KB
+ * decoded blobs aren't copied per message per frame.
  */
-private fun matchesQuery(m: SignalingMessage, query: String): Boolean {
-    if (query.isEmpty()) return true
-    val q = query.trim()
-    if (q.isEmpty()) return true
-    val needle = q.lowercase()
-    fun String?.containsCi(): Boolean = this?.lowercase()?.contains(needle) == true
-    return m.messageName.containsCi() ||
-        m.logCodeName.containsCi() ||
-        m.logCodeHex.lowercase().contains(needle) ||
-        m.pduHex.containsCi() ||
-        m.decodedJson.containsCi()
+private fun matchesQuery(m: SignalingMessage, needle: String): Boolean {
+    if (needle.isEmpty()) return true
+    return m.messageName?.contains(needle, ignoreCase = true) == true ||
+        m.logCodeName.contains(needle, ignoreCase = true) ||
+        m.logCodeHex.contains(needle, ignoreCase = true) ||
+        m.pduHex.contains(needle, ignoreCase = true) ||
+        m.decodedJson?.contains(needle, ignoreCase = true) == true
 }

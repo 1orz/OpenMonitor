@@ -432,24 +432,22 @@ fn decode_user_data(
     let alphabet = dcs_alphabet(dcs);
     let mut ud_octets = raw.to_vec();
     let mut udh_septets = 0usize;
+    let mut body_pad = 0usize;
     if udhi && !raw.is_empty() {
-        let udhl = raw[0] as usize;
-        if 1 + udhl <= raw.len() {
+        let udh_octets = 1 + raw[0] as usize;
+        if udh_octets <= raw.len() {
             // UDH consumes (1 + udhl) octets at the head; remainder = real UD.
-            ud_octets = raw[1 + udhl..].to_vec();
-            udh_septets = ((1 + udhl) * 8 + 6) / 7; // round up to 7-bit alignment
+            ud_octets = raw[udh_octets..].to_vec();
+            udh_septets = (udh_octets * 8 + 6) / 7; // round up to 7-bit alignment
+            // Fill bits between the UDH and the first body septet
+            // (TS 23.040 §9.2.3.24): 0..=6, never underflows.
+            body_pad = udh_septets * 7 - udh_octets * 8;
         }
     }
     let text = match alphabet {
         Alphabet::Gsm7 => {
             let septets = udl as usize;
             let body_septets = septets.saturating_sub(udh_septets);
-            let body_pad = if udhi {
-                let pad = (udh_septets * 7) - ((1 + raw.first().copied().unwrap_or(0) as usize) * 8);
-                (7 - (pad % 7)) % 7
-            } else {
-                0
-            };
             Some(decode_gsm7(&ud_octets, body_septets, body_pad))
         }
         Alphabet::EightBit => {
@@ -691,6 +689,43 @@ mod tests {
         assert_eq!(tp.mti, 0);
         assert_eq!(tp.text.as_deref(), Some("hi"));
         assert_eq!(tp.address.as_deref(), Some("+123456"));
+    }
+
+    /// Pack `text` as GSM-7 behind `pad` leading fill bits (as it sits
+    /// right after a UDH).
+    fn pack_gsm7_padded(text: &str, pad: usize) -> Vec<u8> {
+        let plain = pack_gsm7(text);
+        let mut bits: Vec<u8> = vec![0; pad];
+        for i in 0..text.chars().count() * 7 {
+            bits.push((plain[i / 8] >> (i % 8)) & 1);
+        }
+        bits.chunks(8)
+            .map(|c| c.iter().enumerate().fold(0u8, |b, (i, &bit)| b | (bit << i)))
+            .collect()
+    }
+
+    #[test]
+    fn gsm7_concat_udh_udhl5_uses_one_fill_bit() {
+        // UDH 05 00 03 A7 02 01 = 6 octets = 48 bits → 7 septets, 1 fill bit.
+        let mut ud = vec![0x05, 0x00, 0x03, 0xA7, 0x02, 0x01];
+        ud.extend_from_slice(&pack_gsm7_padded("Hello", 1));
+        let (text, _) = decode_user_data(7 + 5, 0x00, true, &ud);
+        assert_eq!(text.as_deref(), Some("Hello"));
+    }
+
+    #[test]
+    fn gsm7_udh_udhl6_needs_no_fill_bits() {
+        // 7 UDH octets = 56 bits = exactly 8 septets → pad 0.
+        let mut ud = vec![0x06, 0x08, 0x04, 0x12, 0x34, 0x02, 0x01];
+        ud.extend_from_slice(&pack_gsm7_padded("Hello", 0));
+        let (text, _) = decode_user_data(8 + 5, 0x00, true, &ud);
+        assert_eq!(text.as_deref(), Some("Hello"));
+    }
+
+    #[test]
+    fn gsm7_udhi_with_oversized_udhl_does_not_panic() {
+        let _ = decode_user_data(10, 0x00, true, &[0x20, 0x01]);
+        let _ = decode_user_data(10, 0x00, true, &[]);
     }
 
     #[test]

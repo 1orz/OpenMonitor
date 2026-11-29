@@ -198,6 +198,10 @@
     <string name="update_dialog_minimize">バックグラウンドで継続</string>
     <string name="update_dialog_ready_to_install">ダウンロード完了（ビルド %d）。インストールできます</string>
     <string name="update_dialog_failed_reason">ダウンロード失敗：%s</string>
+    <string name="update_dialog_verifying">検証中…</string>
+    <string name="update_dialog_verify_failed">ダウンロードしたファイルの検証に失敗したため削除しました</string>
+    <string name="update_dialog_downgrade_notice">%1$s はインストール済みのビルド（%2$s）より古いバージョンです。Android では新しいバージョンの上に古いバージョンをインストールできません。切り替えるにはアプリを先にアンインストールする必要があり、アプリのデータはすべて削除されます。</string>
+    <string name="update_dialog_open_release">リリースページを開く</string>
     <string name="settings_language">言語</string>
     <string name="settings_language_system">システムに従う</string>
     <string name="settings_version_format">バージョン %s</string>

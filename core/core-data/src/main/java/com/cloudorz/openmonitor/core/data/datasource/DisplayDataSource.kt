@@ -170,7 +170,7 @@ class DisplayDataSource @Inject constructor(
         val minDim = minOf(w, h)
 
         val ratio = maxDim.toDouble() / minDim
-        val ratioStr = "%.3f".format(ratio)
+        val ratioStr = String.format(java.util.Locale.ROOT, "%.3f", ratio)
 
         // lookup table
         val known = when (ratioStr) {

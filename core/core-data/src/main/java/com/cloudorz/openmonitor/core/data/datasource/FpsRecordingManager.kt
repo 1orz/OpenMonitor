@@ -11,12 +11,14 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -142,7 +144,9 @@ class FpsRecordingManager @Inject constructor(
                     // Auto-stop when reaching duration limit
                     if (durationSeconds in 1..elapsed) {
                         Log.d(TAG, "Duration limit reached, auto-stopping")
-                        finishRecording(sessionId)
+                        // Run on a fresh coroutine: finishRecording cancels this
+                        // ticker job, which would abort the endSession() write.
+                        scope.launch { finishRecording(sessionId) }
                         return@launch
                     }
                 }
@@ -349,31 +353,44 @@ class FpsRecordingManager @Inject constructor(
 
     private suspend fun finishRecording(sessionId: Long) {
         if (!finishing.compareAndSet(false, true)) return
-        _state.value = FpsRecordingState.IDLE
-        elapsedTickerJob?.cancel()
-        elapsedTickerJob = null
-        recordingJob?.cancel()
-        recordingJob = null
-        val durationSeconds = ((System.currentTimeMillis() - recordingStartTime) / 1000).toInt()
-        val avgFps = if (fpsAccumulator.isNotEmpty()) fpsAccumulator.average() else 0.0
-        val avgPower = if (powerAccumulator.isNotEmpty()) powerAccumulator.average() else 0.0
-
-        try {
-            fpsRepository.endSession(
-                sessionId = sessionId,
-                avgFps = avgFps,
-                avgPowerW = avgPower,
-                durationSeconds = durationSeconds,
-            )
-            Log.d(TAG, "Recording finished, sessionId=$sessionId, avgFps=%.1f, ${durationSeconds}s".format(avgFps))
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to end session", e)
+        // A duplicate finish (auto-stop racing a manual stop) that arrives
+        // after the first one already reset _info must not re-write the
+        // session with the cleared accumulators (avgFps = 0).
+        if (_info.value.sessionId != sessionId) {
+            finishing.set(false)
+            return
         }
+        try {
+            _state.value = FpsRecordingState.IDLE
+            elapsedTickerJob?.cancel()
+            elapsedTickerJob = null
+            recordingJob?.cancel()
+            recordingJob = null
+            val durationSeconds = ((System.currentTimeMillis() - recordingStartTime) / 1000).toInt()
+            val avgFps = if (fpsAccumulator.isNotEmpty()) fpsAccumulator.average() else 0.0
+            val avgPower = if (powerAccumulator.isNotEmpty()) powerAccumulator.average() else 0.0
 
-        _info.value = FpsRecordingInfo()
-        fpsAccumulator.clear()
-        powerAccumulator.clear()
-        finishing.set(false)
+            try {
+                // NonCancellable: the session summary must be persisted even if
+                // the calling coroutine is cancelled mid-write.
+                withContext(NonCancellable) {
+                    fpsRepository.endSession(
+                        sessionId = sessionId,
+                        avgFps = avgFps,
+                        avgPowerW = avgPower,
+                        durationSeconds = durationSeconds,
+                    )
+                }
+                Log.d(TAG, "Recording finished, sessionId=$sessionId, avgFps=%.1f, ${durationSeconds}s".format(avgFps))
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                Log.e(TAG, "Failed to end session", e)
+            }
+        } finally {
+            _info.value = FpsRecordingInfo()
+            fpsAccumulator.clear()
+            powerAccumulator.clear()
+            finishing.set(false)
+        }
     }
 
     private fun extractPackageFromLayer(layer: String): String {

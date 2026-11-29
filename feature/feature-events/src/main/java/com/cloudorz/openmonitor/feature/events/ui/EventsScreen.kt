@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -18,6 +19,8 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -31,7 +34,7 @@ import com.cloudorz.openmonitor.feature.events.vm.EventsViewModel
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
 
 /**
  * Events tab root. Plain auto-scrolling LazyColumn — no category filter
@@ -60,18 +63,30 @@ fun EventsScreen(
     // Auto-follow the tail — debounced (mirrors SignalingScreen). The old
     // LaunchedEffect(state.events.size) re-launched animateScrollToItem on every
     // new event from the shared daemon stream, causing scroll jank. snapshotFlow
-    // + debounce(120ms) + plain scrollToItem only snaps once a burst settles. If
-    // the user has scrolled up we leave them alone.
+    // + debounce(120ms) + plain scrollToItem only snaps once a burst settles.
+    // Keyed on the tail event's id rather than the list size, which stays
+    // constant once the ring buffer is full. If the user has dragged away
+    // from the tail we leave them alone until they scroll back down.
+    var followTail by remember { mutableStateOf(true) }
+    val isDragged by listState.interactionSource.collectIsDraggedAsState()
     LaunchedEffect(listState) {
-        snapshotFlow { state.events.size }
+        snapshotFlow { isDragged to listState.canScrollForward }
+            .collect { (dragging, canScrollForward) ->
+                if (dragging) {
+                    followTail = !canScrollForward
+                } else if (!canScrollForward) {
+                    followTail = true
+                }
+            }
+    }
+    LaunchedEffect(listState) {
+        snapshotFlow { state.events.lastOrNull()?.id }
+            .filterNotNull()
             .distinctUntilChanged()
-            .filter { it > 0 }
             .debounce(120L)
-            .collect { total ->
-                val layoutInfo = listState.layoutInfo
-                val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-                val atBottom = lastVisible >= total - 2
-                if (atBottom) {
+            .collect {
+                val total = state.events.size
+                if (followTail && total > 0) {
                     listState.scrollToItem(total - 1)
                 }
             }

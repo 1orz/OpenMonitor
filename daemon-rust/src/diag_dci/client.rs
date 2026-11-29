@@ -20,7 +20,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use libc::c_void;
 
-use crate::diag_dci::wire::{extract_diag_log_bytes, init_packets, DCI_TYPE_USER_SPACE_DATA};
+use crate::diag_dci::wire::{
+    extract_diag_log_bytes, init_packets, split_log_packets, DCI_TYPE_USER_SPACE_DATA,
+};
 use crate::diag_log::{DiagSource, LogRouter};
 use crate::diag_ims::ImsSipHandler;
 use crate::diag_log_stream;
@@ -149,13 +151,25 @@ fn handle_frame(router: &LogRouter, frame: &[u8], stats: &mut FrameStats) {
         log::trace!("diag_dci: USER_SPACE_DATA frame too short: len={}", frame.len());
         return;
     };
-    if inner.len() >= 8 {
-        let log_code = u16::from_le_bytes([inner[6], inner[7]]);
-        stats.note_log_code(log_code);
+    // A frame may batch several log packets (and/or trailing padding):
+    // dispatch each one bounded by its own declared length.
+    let (packets, rest) = split_log_packets(inner);
+    if packets.is_empty() {
+        log::debug!(
+            "diag_dci: USER_SPACE_DATA without a LOG_F packet: len={}",
+            inner.len()
+        );
+        return;
     }
-    match router.dispatch(inner, DiagSource::DiagRouterSeqpacket, now_ms()) {
-        Ok(record) => diag_log_stream::global().publish(record),
-        Err(e) => log::debug!("diag_dci: LogPacket parse failed: {e:?}"),
+    if !rest.is_empty() {
+        log::trace!("diag_dci: {} unparsed trailing bytes after {} packet(s)", rest.len(), packets.len());
+    }
+    for pkt in packets {
+        stats.note_log_code(u16::from_le_bytes([pkt[6], pkt[7]]));
+        match router.dispatch(pkt, DiagSource::DiagRouterSeqpacket, now_ms()) {
+            Ok(record) => diag_log_stream::global().publish(record),
+            Err(e) => log::debug!("diag_dci: LogPacket parse failed: {e:?}"),
+        }
     }
 }
 
@@ -262,8 +276,8 @@ fn make_router() -> LogRouter {
     router.register(0xB821, Arc::new(Nr5gRrcOtaHandler));
     router.register(0xB0EC, Arc::new(LteNasEmmPlainHandler));
     router.register(0xB0ED, Arc::new(LteNasEmmPlainHandler));
-    router.register(0xB0E5, Arc::new(LteNasEsmPlainHandler));
-    router.register(0xB0E6, Arc::new(LteNasEsmPlainHandler));
+    router.register(0xB0E2, Arc::new(LteNasEsmPlainHandler)); // IN
+    router.register(0xB0E3, Arc::new(LteNasEsmPlainHandler)); // OUT
     router.register(0xB97F, Arc::new(Nr5gmmPlainHandler));
     router.register(0xB980, Arc::new(Nr5gmmPlainHandler));
     router.register(0xB981, Arc::new(Nr5gsmPlainHandler));

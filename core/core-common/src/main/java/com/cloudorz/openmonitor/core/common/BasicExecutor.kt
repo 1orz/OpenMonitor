@@ -4,7 +4,6 @@ import com.cloudorz.openmonitor.core.common.logging.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
 /**
@@ -26,18 +25,14 @@ class BasicExecutor @Inject constructor() : ShellExecutor {
 
     override suspend fun execute(command: String): CommandResult = withContext(Dispatchers.IO) {
         try {
-            val process = Runtime.getRuntime().exec(arrayOf("sh", "-c", command))
-            val stdout = process.inputStream.bufferedReader().readText()
-            val stderr = process.errorStream.bufferedReader().readText()
-            val completed = process.waitFor(PROCESS_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            if (!completed) {
-                process.destroyForcibly()
+            val out = ProcessRunner.run(command, PROCESS_TIMEOUT_SECONDS)
+            if (out == null) {
                 CommandResult.failure("Command timed out after $PROCESS_TIMEOUT_SECONDS seconds")
             } else {
                 CommandResult(
-                    exitCode = process.exitValue(),
-                    stdout = stdout,
-                    stderr = stderr,
+                    exitCode = out.exitCode,
+                    stdout = out.stdout,
+                    stderr = out.stderr,
                 )
             }
         } catch (e: Exception) {

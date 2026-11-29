@@ -27,13 +27,18 @@ import javax.inject.Singleton
  *   `mPhysicalCellId`, `mBand`, `mCellBandwidthDownlinkKhz`,
  *   `mConnectionStatus`, `mNetworkType`/`mRat`.
  * - `mCellBandwidths=[N1,N2,...]` (kHz)
+ *
+ * The registry prints one `Phone Id=N` block per modem, each with its own
+ * copy of the fields above, so the dump is split per phone first (see
+ * [parseByPhone]); otherwise every field would come from Phone 0's block.
  */
 @Singleton
 class DumpsysTelephonyAugmenter @Inject constructor(
     private val executor: ShellExecutor,
 ) {
 
-    suspend fun augment(): TelephonyAugmentation? {
+    /** Per-phone results keyed by phone id (== SIM slot index), or null on failure. */
+    suspend fun augment(): Map<Int, TelephonyAugmentation>? {
         val text = try {
             val r = executor.execute("dumpsys telephony.registry")
             if (!r.isSuccess || r.stdout.isBlank()) return null
@@ -42,7 +47,22 @@ class DumpsysTelephonyAugmenter @Inject constructor(
             Log.d(TAG, "dumpsys telephony.registry failed", t)
             return null
         }
-        return parse(text)
+        return parseByPhone(text)
+    }
+
+    /**
+     * Split the dump on its `Phone Id=N` headers and [parse] each section on
+     * its own. A dump without headers (single-SIM / OEM format) maps entirely
+     * to phone 0. Visible for testing.
+     */
+    internal fun parseByPhone(text: String): Map<Int, TelephonyAugmentation> {
+        val heads = REGEX_PHONE_ID.findAll(text).toList()
+        if (heads.isEmpty()) return mapOf(0 to parse(text))
+        return heads.mapIndexedNotNull { i, m ->
+            val phoneId = m.groupValues[1].toIntOrNull() ?: return@mapIndexedNotNull null
+            val end = heads.getOrNull(i + 1)?.range?.first ?: text.length
+            phoneId to parse(text.substring(m.range.last + 1, end))
+        }.toMap()
     }
 
     /** Visible for testing. */
@@ -172,6 +192,8 @@ class DumpsysTelephonyAugmenter @Inject constructor(
 
     companion object {
         private const val TAG = "OM-DumpsysTelephony"
+
+        private val REGEX_PHONE_ID = Regex("""(?m)^\s*Phone Id=(\d+)""")
 
         private val REGEX_NR_STATE = Regex("""mNrState=(\w+)""")
         private val REGEX_NR_FREQ_RANGE = Regex("""mNrFrequencyRange=(\d+)""")

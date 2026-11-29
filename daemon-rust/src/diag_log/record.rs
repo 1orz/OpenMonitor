@@ -93,7 +93,7 @@ pub enum Decoded {
         #[serde(default)]
         ies: Vec<crate::decoded_ie::DecodedIe>,
     },
-    /// LTE ESM plain OTA (0xB0E5 / 0xB0E6).
+    /// LTE ESM plain OTA (0xB0E2 / 0xB0E3).
     LteEsmPlain {
         direction: Direction,
         pti: u8,

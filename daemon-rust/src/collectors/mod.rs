@@ -67,10 +67,10 @@ fn sampler_loop(store: SnapshotStore, topics: TopicStore, exit_flag: Arc<AtomicB
             snap.ts_ns = now_ns;
 
             // CPU
-            let n = c.load_pct.len().min(CPU_CORES_MAX);
+            // Each array is indexed by cpu id; fill each from its own length.
             for i in 0..CPU_CORES_MAX {
-                snap.cpu.load[i] = if i < n { c.load_pct[i] } else { -1 };
-                snap.cpu.freq[i] = if i < n { c.freq_mhz[i] } else { -1 };
+                snap.cpu.load[i] = c.load_pct.get(i).copied().unwrap_or(-1);
+                snap.cpu.freq[i] = c.freq_mhz.get(i).copied().unwrap_or(-1);
                 snap.cpu.core_cycles_per_sec[i] =
                     if i < c.cycles_per_sec.len() { c.cycles_per_sec[i] } else { -1 };
             }

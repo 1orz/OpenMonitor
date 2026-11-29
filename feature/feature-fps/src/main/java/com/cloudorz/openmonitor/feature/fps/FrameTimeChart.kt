@@ -39,22 +39,22 @@ private const val MAX_FRAME_TIME_MS = 100f
  * A bar chart displaying individual frame times.
  *
  * Each frame is represented as a vertical bar with color coding:
- * - Green: <= targetFrameTimeMs
- * - Yellow: <= targetFrameTimeMs * 2
- * - Red: > targetFrameTimeMs * 2
+ * - Green: within ~1 vsync of targetFrameTimeMs
+ * - Yellow: within ~2 vsyncs
+ * - Red: more than 2 vsyncs
  *
- * Includes horizontal reference lines at 16ms and 33ms.
+ * Includes horizontal reference lines at 1x and 2x the target.
  * Auto-scrolls to show the latest frames.
  *
- * @param frameTimes Array of frame times in milliseconds.
+ * @param frameTimes Array of frame times in milliseconds (rounded to whole ms).
  * @param modifier Modifier applied to the outer Box.
- * @param targetFrameTimeMs The target frame time for bar coloring (default 16ms).
+ * @param targetFrameTimeMs The vsync period for bar coloring (default 60 Hz).
  */
 @Composable
 fun FrameTimeChart(
     frameTimes: IntArray,
     modifier: Modifier = Modifier,
-    targetFrameTimeMs: Int = 16,
+    targetFrameTimeMs: Float = 1000f / 60f,
 ) {
     val textMeasurer = rememberTextMeasurer()
     val scrollState = rememberScrollState()
@@ -119,7 +119,7 @@ fun FrameTimeChart(
 }
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFrameTimeReferenceLines(
-    targetFrameTimeMs: Int,
+    targetFrameTimeMs: Float,
     chartHeight: Float,
     chartWidth: Float,
     labelMarginLeft: Float,
@@ -127,13 +127,11 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFrameTimeRefere
 ) {
     val dashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f), 0f)
 
-    val referenceLines = listOf(
-        targetFrameTimeMs to "16ms",
-        targetFrameTimeMs * 2 + 1 to "33ms",
-    )
+    val referenceLines = listOf(targetFrameTimeMs, targetFrameTimeMs * 2)
 
-    referenceLines.forEach { (ms, label) ->
-        val clampedMs = ms.toFloat().coerceIn(0f, MAX_FRAME_TIME_MS)
+    referenceLines.forEach { ms ->
+        val label = "%.0fms".format(ms)
+        val clampedMs = ms.coerceIn(0f, MAX_FRAME_TIME_MS)
         val y = chartHeight - (clampedMs / MAX_FRAME_TIME_MS) * chartHeight
         val color = if (ms <= targetFrameTimeMs) {
             BarGreen.copy(alpha = 0.5f)
@@ -164,8 +162,27 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFrameTimeRefere
     }
 }
 
-private fun frameTimeColor(frameTimeMs: Int, targetMs: Int): Color = when {
-    frameTimeMs <= targetMs -> BarGreen
-    frameTimeMs <= targetMs * 2 -> BarYellow
+// Frame times arrive rounded to whole ms (16.67 -> 17), so allow ~10% + 0.5 ms
+// of slack per vsync; otherwise every on-time 60 Hz frame reads as slow.
+private fun frameTimeColor(frameTimeMs: Int, targetMs: Float): Color = when {
+    frameTimeMs <= targetMs * 1.1f + 0.5f -> BarGreen
+    frameTimeMs <= targetMs * 2.1f + 0.5f -> BarYellow
     else -> BarRed
+}
+
+private val COMMON_VSYNC_PERIODS_MS = floatArrayOf(
+    1000f / 144f, 1000f / 120f, 1000f / 90f, 1000f / 60f, 1000f / 30f,
+)
+
+/**
+ * Estimates the session's vsync period from its frames: the median frame time
+ * snapped to the nearest common display period. Sessions don't persist the
+ * refresh rate, and a game capped below the panel rate should be judged
+ * against its own pacing anyway.
+ */
+internal fun estimateVsyncMs(frameTimes: List<Int>): Float {
+    if (frameTimes.isEmpty()) return 1000f / 60f
+    val sorted = frameTimes.sorted()
+    val median = sorted[sorted.size / 2].toFloat()
+    return COMMON_VSYNC_PERIODS_MS.minByOrNull { kotlin.math.abs(it - median) } ?: (1000f / 60f)
 }

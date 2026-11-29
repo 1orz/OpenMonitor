@@ -6,6 +6,7 @@ import com.cloudorz.openmonitor.core.database.dao.ChargeStatDao
 import com.cloudorz.openmonitor.core.database.dao.FpsSessionDao
 import com.cloudorz.openmonitor.core.database.dao.PowerStatDao
 import java.io.OutputStream
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -109,7 +110,7 @@ class CsvExporter @Inject constructor(
                 } else emptyList()
 
                 val row = buildString {
-                    append("${r.timestamp},${r.fps},${r.jankCount},${r.bigJankCount},${"%.1f".format(r.avgFrameTimeMs)},${r.maxFrameTimeMs}")
+                    append("${r.timestamp},${r.fps},${r.jankCount},${r.bigJankCount},${String.format(Locale.ROOT, "%.1f", r.avgFrameTimeMs)},${r.maxFrameTimeMs}")
                     append(",${r.cpuLoad},${r.cpuTemp}")
                     for (i in 0 until maxCores) append(",${coreLoads.getOrElse(i) { "0" }}")
                     for (i in 0 until maxCores) append(",${coreFreqs.getOrElse(i) { "0" }}")

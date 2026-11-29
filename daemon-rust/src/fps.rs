@@ -146,9 +146,14 @@ fn enable_timestats() {
     sf_dump(&["--timestats", "-clear"]);
 }
 
+/// Error-triggered re-enables also `-clear`, so rate-limit them: a screen
+/// that stays off/static with an empty dump must not wipe stats every 3 s.
+const ERROR_REENABLE_MIN_INTERVAL: Duration = Duration::from_secs(30);
+
 fn reenable_if_needed(state: &mut State) {
-    if state.consecutive_errors >= 6
-        || state.last_reenable.elapsed() > Duration::from_secs(600)
+    let since = state.last_reenable.elapsed();
+    if (state.consecutive_errors >= 6 && since >= ERROR_REENABLE_MIN_INTERVAL)
+        || since > Duration::from_secs(600)
     {
         log::info!(
             "fps: re-enabling timestats (errors={}, last_reenable={:.0}s ago)",
@@ -196,7 +201,13 @@ fn sample(state: &mut State, store: &SnapshotStore) {
     let counts = match parse_timestats(&pkg) {
         Some(c) => c,
         None => {
+            // Dump failed or timestats is disabled (e.g. SurfaceFlinger
+            // restart, another profiler ran `-disable`): count toward the
+            // re-enable, and try --latency for the same app meanwhile.
             state.consecutive_errors += 1;
+            if !(pkg == state.prev_focus_pkg && probe_latency(state, store)) {
+                mark_idle(state, store);
+            }
             return;
         }
     };
@@ -206,15 +217,10 @@ fn sample(state: &mut State, store: &SnapshotStore) {
 
     // No matching layers for foreground package — count as idle.
     if counts.is_empty() {
-        state.zero_streak += 1;
-        if state.zero_streak >= 2 {
-            store.update(|d| {
-                d.fps.x100 = 0;
-                d.fps.frame_time_avg_x100 = -1;
-                d.fps.frame_time_max_x100 = -1;
-                d.fps.frame_times_x100 = Vec::new();
-            });
+        if pkg == state.prev_focus_pkg && probe_latency(state, store) {
+            return;
         }
+        mark_idle(state, store);
         return;
     }
 
@@ -290,15 +296,7 @@ fn sample(state: &mut State, store: &SnapshotStore) {
         if probe_latency(state, store) {
             return;
         }
-        state.zero_streak += 1;
-        if state.zero_streak >= 2 {
-            store.update(|d| {
-                d.fps.x100 = 0;
-                d.fps.frame_time_avg_x100 = -1;
-                d.fps.frame_time_max_x100 = -1;
-                d.fps.frame_times_x100 = Vec::new();
-            });
-        }
+        mark_idle(state, store);
         return;
     }
 
@@ -626,6 +624,19 @@ fn is_blast_layer(name: &str) -> bool {
     name.contains("SurfaceView") && name.contains("BLAST")
 }
 
+/// No frames this tick: after two in a row, report FPS 0 / no frame times.
+fn mark_idle(state: &mut State, store: &SnapshotStore) {
+    state.zero_streak += 1;
+    if state.zero_streak >= 2 {
+        store.update(|d| {
+            d.fps.x100 = 0;
+            d.fps.frame_time_avg_x100 = -1;
+            d.fps.frame_time_max_x100 = -1;
+            d.fps.frame_times_x100 = Vec::new();
+        });
+    }
+}
+
 // ── Latency probe (fallback when timestats delta=0) ────────────────
 
 /// Returns `true` if frames were found (FPS updated or baseline set).
@@ -846,8 +857,17 @@ fn detect_jank_perfdog(state: &mut State) -> (i32, i32, Vec<i32>) {
 /// `{ "layerName = ..." => totalFrames }` for layers whose name contains `pkg`.
 fn parse_timestats(pkg: &str) -> Option<HashMap<String, i64>> {
     let out = sf_dump(&["--timestats", "-dump"]);
-    let text = String::from_utf8_lossy(&out);
+    if out.is_empty() {
+        return None; // binder dump failed
+    }
+    parse_timestats_text(&String::from_utf8_lossy(&out), pkg)
+}
 
+/// Per-layer `totalFrames` for layers whose name contains `pkg`. `None` when
+/// the dump lists no layers at all (timestats disabled or just cleared), as
+/// opposed to `Some(empty)` = other layers exist but none match `pkg`.
+fn parse_timestats_text(text: &str, pkg: &str) -> Option<HashMap<String, i64>> {
+    let mut saw_any_layer = false;
     let mut result: HashMap<String, i64> = HashMap::new();
     let mut seen: HashMap<String, bool> = HashMap::new();
     let mut in_layer = false;
@@ -857,6 +877,7 @@ fn parse_timestats(pkg: &str) -> Option<HashMap<String, i64>> {
         let line = line.trim();
 
         if line.starts_with("layerName =") {
+            saw_any_layer = true;
             if line.contains(pkg) {
                 if !seen.contains_key(line) {
                     seen.insert(line.to_string(), true);
@@ -881,7 +902,7 @@ fn parse_timestats(pkg: &str) -> Option<HashMap<String, i64>> {
             }
         }
     }
-    Some(result)
+    saw_any_layer.then_some(result)
 }
 
 // ── Tests ───────────────────────────────────────────────────────────
@@ -892,6 +913,21 @@ mod tests {
 
     // Foreground detection tests live in `crate::focus` — `fps.rs` now
     // delegates to that module, so there's nothing FPS-specific to cover here.
+
+    #[test]
+    fn test_parse_timestats_text() {
+        // Timestats disabled / just cleared: no layers at all → None.
+        assert_eq!(parse_timestats_text("", "com.x"), None);
+        assert_eq!(parse_timestats_text("SurfaceFlinger TimeStats:\n", "com.x"), None);
+
+        let dump = "layerName = com.other/A#1\n  totalFrames = 5\n\
+                    layerName = com.x/Main#2\n  totalFrames = 42\n";
+        // Other layers but none match → Some(empty) (idle).
+        assert_eq!(parse_timestats_text(dump, "com.none").map(|m| m.len()), Some(0));
+        let m = parse_timestats_text(dump, "com.x").unwrap();
+        assert_eq!(m.get("layerName = com.x/Main#2"), Some(&42));
+        assert_eq!(m.len(), 1);
+    }
 
     #[test]
     fn test_is_blast_layer() {

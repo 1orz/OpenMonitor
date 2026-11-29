@@ -1227,19 +1227,27 @@ internal fun VicoLineChart(
     seriesThickness: List<Dp>? = null,
     modifier: Modifier = Modifier.fillMaxWidth().height(220.dp),
 ) {
-    val endFlags = seriesOnEndAxis ?: List(seriesData.size) { false }
+    val rawEndFlags = seriesOnEndAxis ?: List(seriesData.size) { false }
+    // When every visible series is on the end axis (user hid the start-axis
+    // ones, or e.g. no power data), move them all to the start axis and take
+    // the end axis's suffix/range. Vico rejects a line layer with zero series.
+    val allOnEnd = seriesData.isNotEmpty() && seriesData.indices.all { rawEndFlags.getOrElse(it) { false } }
+    val endFlags = if (allOnEnd) List(seriesData.size) { false } else rawEndFlags
+    val startSuffix = if (allOnEnd) endAxisSuffix else yAxisSuffix
+    val startMaxY = if (allOnEnd) endAxisFixedMaxY else fixedMaxY
+    val integerStart = integerStartAxis && !allOnEnd
     val startIndices = seriesData.indices.filter { !endFlags.getOrElse(it) { false } }
     val endIndices = seriesData.indices.filter { endFlags.getOrElse(it) { false } }
-    val useDualAxis = endIndices.isNotEmpty()
+    val useDualAxis = endIndices.isNotEmpty() && startIndices.isNotEmpty()
 
     val modelProducer = remember { CartesianChartModelProducer() }
     val bottomFormatter = remember(records) { timeFormatter(records) }
-    val startFormatter = if (integerStartAxis || yAxisSuffix.isNotEmpty()) {
+    val startFormatter = if (integerStart || startSuffix.isNotEmpty()) {
         CartesianValueFormatter { _, value, _ -> value.toInt().toString() }
     } else {
         CartesianValueFormatter.decimal()
     }
-    val startItemPlacer = if (integerStartAxis) {
+    val startItemPlacer = if (integerStart) {
         remember { VerticalAxis.ItemPlacer.step({ _ -> 1.0 }) }
     } else {
         remember { VerticalAxis.ItemPlacer.step() }
@@ -1250,8 +1258,9 @@ internal fun VicoLineChart(
         CartesianValueFormatter.decimal()
     }
 
-    LaunchedEffect(seriesData, useDualAxis) {
+    LaunchedEffect(seriesData, useDualAxis, startIndices) {
         if (seriesData.isEmpty() || seriesData.all { it.isEmpty() }) return@LaunchedEffect
+        if (startIndices.isEmpty()) return@LaunchedEffect
         modelProducer.runTransaction {
             lineModel { startIndices.forEach { series(seriesData[it]) } }
             if (useDualAxis) {
@@ -1290,8 +1299,8 @@ internal fun VicoLineChart(
                 )
             }
         ),
-        rangeProvider = if (fixedMaxY != null)
-            CartesianLayerRangeProvider.fixed(maxY = fixedMaxY)
+        rangeProvider = if (startMaxY != null)
+            CartesianLayerRangeProvider.fixed(maxY = startMaxY)
         else
             CartesianLayerRangeProvider.auto(),
         verticalAxisPosition = if (useDualAxis) Axis.Position.Vertical.Start else null,
@@ -1349,7 +1358,7 @@ internal fun VicoLineChart(
                         // Caller can opt out per-series by passing a blank label
                         // (thread-usage screen draws its own header above the chart).
                         if (baseLabel.isBlank()) return@forEach
-                        val suffix = if (endFlags.getOrElse(idx) { false }) endAxisSuffix else yAxisSuffix
+                        val suffix = if (endFlags.getOrElse(idx) { false }) endAxisSuffix else startSuffix
                         val label = if (suffix.isNotEmpty()) "$baseLabel ($suffix)" else baseLabel
                         add(
                             LegendItem(
@@ -1431,7 +1440,7 @@ private const val MAX_PER_FRAME_BARS = 2000
 
 /**
  * PerfDog-style per-frame bar chart of the real present-to-present times the
- * daemon captured this session (16/33 ms reference lines, jank coloring). Only
+ * daemon captured this session (1x/2x vsync reference lines, jank coloring). Only
  * appears when per-frame data was recorded (empty for pre-per-frame sessions).
  */
 @Composable
@@ -1447,7 +1456,8 @@ private fun PerFrameBarCard(records: List<FpsFrameRecord>) {
     val maxLabel = stringResource(R.string.fps_stat_max)
     val subtitle = "$avgLabel: %.1fms  $maxLabel: ${maxFt}ms".format(avgFt)
     ChartCard(stringResource(R.string.fps_chart_per_frame), subtitle = subtitle) {
-        FrameTimeChart(frameTimes = frames.toIntArray())
+        val vsyncMs = remember(frames) { estimateVsyncMs(frames) }
+        FrameTimeChart(frameTimes = frames.toIntArray(), targetFrameTimeMs = vsyncMs)
     }
 }
 

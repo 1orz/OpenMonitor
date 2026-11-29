@@ -48,6 +48,10 @@ jobs:
           key: cargo-${{ runner.os }}-${{ hashFiles('daemon-rust/Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
 
+      - name: Daemon unit tests
+        working-directory: daemon-rust
+        run: cargo test --lib --locked
+
       # Debug builds need no secrets (fork PRs don't get any): they are signed
       # with the default debug keystore and the Gradle build generates a
       # random daemon handshake key.

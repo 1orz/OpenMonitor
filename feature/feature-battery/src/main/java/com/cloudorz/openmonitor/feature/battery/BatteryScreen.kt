@@ -66,6 +66,7 @@ fun BatteryScreen(
     val chartData by viewModel.chartData.collectAsStateWithLifecycle()
     val appUsageList by viewModel.appUsageList.collectAsStateWithLifecycle()
     val estimation by viewModel.estimation.collectAsStateWithLifecycle()
+    val totalEnergyWh by viewModel.dischargedEnergyWh.collectAsStateWithLifecycle()
     val sparkline by viewModel.currentSparkline.collectAsStateWithLifecycle()
     val selectedRange by viewModel.timeRange.collectAsStateWithLifecycle()
     val calibration by viewModel.calibrationState.collectAsStateWithLifecycle()
@@ -272,6 +273,7 @@ fun BatteryScreen(
                 onRangeSelected = { viewModel.setTimeRange(it) },
                 onFullscreen = onFullscreenHistory,
                 recordingEnabled = recordingEnabled,
+                totalEnergyWh = totalEnergyWh,
             )
         }
 

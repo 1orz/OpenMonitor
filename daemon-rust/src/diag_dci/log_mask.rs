@@ -135,8 +135,9 @@ pub const SIGNALING_LOG_CODES: &[u16] = &[
 
     // LTE RRC OTA (equip 0xB)
     0xB0C0,
-    // LTE NAS EMM/ESM in/out (equip 0xB)
-    0xB0EC, 0xB0ED, 0xB0E5, 0xB0E6,
+    // LTE NAS EMM/ESM plain OTA in/out (equip 0xB). ESM OTA is
+    // 0xB0E2/0xB0E3; 0xB0E5 is the ESM bearer-context *state* log.
+    0xB0EC, 0xB0ED, 0xB0E2, 0xB0E3,
     // NR RRC OTA (equip 0xB)
     0xB821,
     // NR NAS 5GMM/5GSM in/out (equip 0xB)

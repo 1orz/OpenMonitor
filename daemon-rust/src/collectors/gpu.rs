@@ -11,7 +11,7 @@
 //!     /sys/module/ged/parameters/gpu_loading   simple integer (world-readable)
 //!
 //!   ARM Mali (Exynos / Tensor):
-//!     /sys/class/misc/mali0/device/clock          or /cur_freq (MHz or Hz)
+//!     /sys/class/misc/mali0/device/clock          or /cur_freq (MHz, kHz on Tensor, or Hz)
 //!     /sys/class/misc/mali0/device/utilization    int 0-100
 //!
 //!   Mali via devfreq (HiSilicon Kirin, some Mali platforms):
@@ -105,12 +105,7 @@ impl GpuReader {
                 GpuSample { freq_mhz, load_pct }
             }
             GpuImpl::Mali { freq, util } => {
-                let raw = freq.read_i64_or_minus1();
-                let freq_mhz = match raw {
-                    n if n <= 0 => -1,
-                    n if n > 10_000 => (n / 1_000_000) as i32,
-                    n => n as i32,
-                };
+                let freq_mhz = mali_freq_to_mhz(freq.read_i64_or_minus1());
                 let u = util.read_i64_or_minus1();
                 let load_pct = if u < 0 { -1 } else { u.clamp(0, 100) as i32 };
                 GpuSample { freq_mhz, load_pct }
@@ -124,6 +119,20 @@ impl GpuReader {
             }
             GpuImpl::Unknown => GpuSample { freq_mhz: -1, load_pct: -1 },
         }
+    }
+}
+
+// ── Mali helpers ──
+
+/// Mali `clock` / `cur_freq` units vary by driver: MHz (Exynos `clock`), kHz
+/// (Tensor pixel_gpu_sysfs `cur_freq`), or Hz. Real GPU clocks (~100-2000 MHz)
+/// are unambiguous in each unit, so classify by magnitude.
+fn mali_freq_to_mhz(raw: i64) -> i32 {
+    match raw {
+        n if n <= 0 => -1,
+        n if n >= 10_000_000 => (n / 1_000_000) as i32, // Hz
+        n if n >= 10_000 => (n / 1_000) as i32,         // kHz
+        n => n as i32,                                   // MHz
     }
 }
 
@@ -182,4 +191,19 @@ fn parse_mtk_field(line: &str, key: &str) -> Option<i64> {
     let rest = line[idx + key.len()..].trim_start();
     let num_str = rest.split(',').next()?.trim();
     num_str.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_mali_freq_to_mhz_units() {
+        assert_eq!(mali_freq_to_mhz(848), 848); // MHz
+        assert_eq!(mali_freq_to_mhz(848_000), 848); // kHz (Tensor)
+        assert_eq!(mali_freq_to_mhz(151_000), 151);
+        assert_eq!(mali_freq_to_mhz(848_000_000), 848); // Hz
+        assert_eq!(mali_freq_to_mhz(0), -1);
+        assert_eq!(mali_freq_to_mhz(-1), -1);
+    }
 }

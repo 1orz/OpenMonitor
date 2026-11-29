@@ -18,12 +18,17 @@ use crate::diag_log::DiagLogRecord;
 
 const REPLAY_CAPACITY: usize = 256;
 
+/// Per-subscriber queue bound. A consumer that stops draining (e.g. a
+/// client whose socket stalled) loses records instead of growing daemon
+/// memory without limit.
+const SUB_QUEUE_CAPACITY: usize = 4096;
+
 struct BusState {
-    subs: Vec<mpsc::Sender<DiagLogRecord>>,
+    subs: Vec<mpsc::SyncSender<DiagLogRecord>>,
     replay: VecDeque<DiagLogRecord>,
 }
 
-/// One-record fan-out bus. Subscribers are registered as `mpsc::Sender`s;
+/// One-record fan-out bus. Subscribers are registered as `mpsc::SyncSender`s;
 /// `publish` walks the list and drops senders whose receivers have been
 /// dropped. A small replay buffer is kept so UI subscribers that attach
 /// after the DIAG bridge has already emitted its first burst still receive
@@ -43,10 +48,10 @@ impl DiagLogBus {
     }
 
     pub fn subscribe(&self) -> mpsc::Receiver<DiagLogRecord> {
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(SUB_QUEUE_CAPACITY);
         let mut state = self.state.lock().unwrap();
         for record in &state.replay {
-            let _ = tx.send(record.clone());
+            let _ = tx.try_send(record.clone());
         }
         state.subs.push(tx);
         rx
@@ -57,7 +62,7 @@ impl DiagLogBus {
     /// App so opening the Signaling tab doesn't surface records from
     /// "before the user got there".
     pub fn subscribe_live(&self) -> mpsc::Receiver<DiagLogRecord> {
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(SUB_QUEUE_CAPACITY);
         self.state.lock().unwrap().subs.push(tx);
         rx
     }
@@ -68,7 +73,11 @@ impl DiagLogBus {
             state.replay.pop_front();
         }
         state.replay.push_back(record.clone());
-        state.subs.retain(|tx| tx.send(record.clone()).is_ok());
+        // Full → drop this record for that subscriber; only a hung-up
+        // receiver removes the subscription.
+        state.subs.retain(|tx| {
+            !matches!(tx.try_send(record.clone()), Err(mpsc::TrySendError::Disconnected(_)))
+        });
     }
 
     pub fn subscriber_count(&self) -> usize {

@@ -7,6 +7,7 @@ import com.cloudorz.openmonitor.core.model.signaling.Direction
 import com.cloudorz.openmonitor.core.model.signaling.Rat
 import com.cloudorz.openmonitor.core.model.signaling.RrcChannel
 import com.cloudorz.openmonitor.core.model.signaling.SignalingMessage
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import io.mockk.mockk
@@ -22,7 +23,9 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -41,7 +44,7 @@ class SignalingViewModelTest {
     }
 
     private fun newViewModel(): SignalingViewModel =
-        SignalingViewModel(fakeDataSource, appContext)
+        SignalingViewModel(fakeDataSource, appContext, dispatcher)
 
     @After
     fun tearDown() {
@@ -120,6 +123,76 @@ class SignalingViewModelTest {
         collectJob.cancel()
     }
 
+    @Test
+    fun `second record tap while start is in flight is ignored`() = runTest(dispatcher) {
+        val vm = newViewModel()
+        val collectJob = subscribeOn(this, vm)
+        val gate = CompletableDeferred<Result<String>>()
+        fakeDataSource.startGate = gate
+        advanceUntilIdle()
+
+        vm.toggleRecording()
+        vm.toggleRecording()
+        advanceUntilIdle()
+        assertEquals(1, fakeDataSource.startCalls)
+        assertTrue(vm.uiState.value.recording.busy)
+
+        gate.complete(Result.success("rec-1"))
+        advanceUntilIdle()
+
+        val rec = vm.uiState.value.recording
+        assertTrue(rec.isRecording)
+        assertEquals("rec-1", rec.recordingId)
+        assertFalse(rec.busy)
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun `failed start surfaces error and clears busy`() = runTest(dispatcher) {
+        val vm = newViewModel()
+        val collectJob = subscribeOn(this, vm)
+        fakeDataSource.startGate =
+            CompletableDeferred(Result.failure<String>(IllegalStateException("already running")))
+        advanceUntilIdle()
+
+        vm.toggleRecording()
+        advanceUntilIdle()
+
+        val rec = vm.uiState.value.recording
+        assertFalse(rec.isRecording)
+        assertFalse(rec.busy)
+        assertEquals("already running", rec.errorMessage)
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun `search query is case-insensitive and applied after debounce`() = runTest(dispatcher) {
+        val vm = newViewModel()
+        val collectJob = subscribeOn(this, vm)
+        advanceUntilIdle()
+
+        fakeDataSource.emit(makeMessage(rat = Rat.LTE, hex = "AA BB"))
+        fakeDataSource.emit(makeMessage(rat = Rat.LTE, hex = "CC DD"))
+        advanceUntilIdle()
+
+        vm.setSearchQuery("  cc ")
+        // Raw query is reflected immediately for the text field.
+        assertEquals("  cc ", vm.searchQuery.value)
+        advanceUntilIdle()
+
+        val messages = vm.uiState.value.messages
+        assertEquals(1, messages.size)
+        assertEquals("CC DD", messages[0].pduHex)
+
+        vm.clearSearchQuery()
+        advanceUntilIdle()
+        assertEquals(2, vm.uiState.value.messages.size)
+
+        collectJob.cancel()
+    }
+
     private fun subscribeOn(scope: TestScope, vm: SignalingViewModel) = scope.launch {
         vm.uiState.collect { /* sink for SharingStarted.WhileSubscribed */ }
     }
@@ -131,8 +204,13 @@ class SignalingViewModelTest {
         override fun stop() = Unit
         override fun clear() { _messages.value = emptyList() }
         override suspend fun refresh() = Unit
-        override suspend fun startPcapRecording(dir: String): Result<String> =
-            Result.success("test-id")
+        /** When set, start awaits this instead of succeeding immediately. */
+        var startGate: CompletableDeferred<Result<String>>? = null
+        var startCalls = 0
+        override suspend fun startPcapRecording(dir: String): Result<String> {
+            startCalls++
+            return startGate?.await() ?: Result.success("test-id")
+        }
         override suspend fun stopPcapRecording(
             id: String,
         ): Result<com.cloudorz.openmonitor.core.data.signaling.PcapRecordingResult> =

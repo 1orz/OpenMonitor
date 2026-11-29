@@ -339,7 +339,8 @@ private fun SignalCard(info: DiagSignalInfo?, lastUpdateMs: Long, modifier: Modi
                     info.wcdma?.let {
                         Subtitle("WCDMA")
                         it.rssiDbm?.let { v -> KeyValue("RSSI", "$v dBm") }
-                        it.ecio0p5dbNeg?.let { v -> KeyValue("Ec/Io", "%.1f dB".format(v * 0.5)) }
+                        // QMI reports Ec/Io in negative 0.5 dB steps (raw 14 = -7.0 dB).
+                        it.ecio0p5dbNeg?.let { v -> KeyValue("Ec/Io", "%.1f dB".format(-v * 0.5)) }
                     }
                 }
             }

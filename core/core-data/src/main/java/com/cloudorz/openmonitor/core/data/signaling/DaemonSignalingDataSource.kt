@@ -16,8 +16,11 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -37,17 +40,17 @@ private const val TAG = "OM-DaemonSigDS"
  * Production [SignalingDataSource] backed by the daemon's
  * `diag_log_stream` IPC push channel.
  *
- * On [start] we issue `diag_log_stream_subscribe` (an RPC ack) and begin
- * collecting `diagLogRecords` from [DaemonClient]. Each pushed
+ * On [start] we begin collecting `diagLogRecords` from [DaemonClient] and
+ * issue `diag_log_stream_subscribe` (an RPC ack) on every connect. Each pushed
  * `DiagLogRecord` JSON is converted into a [SignalingMessage] and
  * appended to a bounded ring buffer (cap = [MAX_BUFFERED_MESSAGES],
  * shared with [FakeSignalingDataSource] to keep eviction semantics
  * uniform across implementations).
  *
- * The data source assumes the daemon is already connected — the
- * surrounding `MonitorLauncher` is responsible for `DaemonClient.connect()`.
- * If the daemon isn't reachable when [start] runs we log and bail; the
- * UI keeps showing an empty list rather than blocking.
+ * The surrounding `MonitorLauncher` is responsible for
+ * `DaemonClient.connect()`. The daemon's stream receiver is per connection,
+ * so the subscribe is re-issued each time [DaemonClient.connected] turns
+ * true; until then the UI keeps showing an empty list rather than blocking.
  */
 @Singleton
 class DaemonSignalingDataSource @Inject constructor(
@@ -58,7 +61,12 @@ class DaemonSignalingDataSource @Inject constructor(
     override val messages: StateFlow<List<SignalingMessage>> = _messages.asStateFlow()
 
     private var scope: CoroutineScope? = null
-    private var collectJob: Job? = null
+    @Volatile private var collectJob: Job? = null
+
+    // Outlives [scope] so stop()'s unsubscribe actually reaches the wire;
+    // [rpcMutex] keeps subscribe / unsubscribe RPCs in order.
+    private val rpcScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val rpcMutex = Mutex()
     private var receivedFrames = 0
     private var mappedMessages = 0
     private var evictedTotal = 0
@@ -70,22 +78,28 @@ class DaemonSignalingDataSource @Inject constructor(
         scope = s
 
         collectJob = s.launch {
-            // Best-effort subscribe — if the daemon isn't connected yet,
-            // we still attach to the flow so that records arriving later
-            // (after reconnect / first subscribe) are picked up.
+            // The daemon's stream receiver lives on the connection, so
+            // (re-)subscribe on every connect. `connected` is a StateFlow:
+            // this covers "already connected" and every later reconnect.
             //
             // `live = true` asks the daemon to skip its 256-frame replay
             // buffer so we only see frames that arrive *after* this RPC.
             // Without it, opening the Signaling tab would surface records
             // from before the user got there, which looks like persistence.
-            runCatching {
-                daemonClient.sendRequest(
-                    "diag_log_stream_subscribe",
-                    buildJsonObject { put("live", JsonPrimitive(true)) },
-                )
-                Log.i(TAG, "diag_log_stream_subscribe live ok")
-            }.onFailure { e ->
-                Log.w(TAG, "diag_log_stream_subscribe failed: ${e.message}")
+            launch {
+                daemonClient.connected.filter { it }.collect {
+                    rpcMutex.withLock {
+                        runCatching {
+                            daemonClient.sendRequest(
+                                "diag_log_stream_subscribe",
+                                buildJsonObject { put("live", JsonPrimitive(true)) },
+                            )
+                            Log.i(TAG, "diag_log_stream_subscribe live ok")
+                        }.onFailure { e ->
+                            Log.w(TAG, "diag_log_stream_subscribe failed: ${e.message}")
+                        }
+                    }
+                }
             }
 
             daemonClient.diagLogRecords.collect { frame ->
@@ -127,18 +141,25 @@ class DaemonSignalingDataSource @Inject constructor(
     }
 
     override fun stop() {
+        if (scope == null) return
         collectJob?.cancel()
         collectJob = null
-        // Fire-and-forget — the daemon prunes the receiver on disconnect
-        // anyway; if the socket is already torn down this RPC will just
-        // raise and we ignore it.
-        scope?.launch {
-            runCatching {
-                daemonClient.sendRequest("diag_log_stream_unsubscribe")
-            }
-        }
         scope?.cancel()
         scope = null
+        // Fire-and-forget on a scope that isn't being cancelled — the daemon
+        // prunes the receiver on disconnect anyway; if the socket is already
+        // torn down this RPC will just raise and we ignore it. Skipped when a
+        // newer start() has taken over by the time we hold the lock — its
+        // subscribe must win.
+        rpcScope.launch {
+            rpcMutex.withLock {
+                if (collectJob == null) {
+                    runCatching {
+                        daemonClient.sendRequest("diag_log_stream_unsubscribe")
+                    }
+                }
+            }
+        }
     }
 
     override suspend fun startPcapRecording(dir: String): Result<String> {
@@ -672,7 +693,8 @@ private fun rawTitle(logCode: Int, logCodeName: String, description: String?): S
     return when (logCode) {
         0xB0C0 -> "LTE RRC OTA packet"
         0xB821 -> "NR RRC OTA packet"
-        0xB0E5, 0xB0E6 -> "LTE ESM NAS packet"
+        0xB0E2, 0xB0E3 -> "LTE ESM NAS packet"
+        0xB0E5 -> "LTE ESM bearer context state"
         0xB0EC, 0xB0ED -> "LTE EMM NAS packet"
         0xB97F, 0xB980 -> "5GMM NAS packet"
         0xB981, 0xB982 -> "5GSM NAS packet"

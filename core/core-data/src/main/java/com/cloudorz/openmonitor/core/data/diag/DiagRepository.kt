@@ -4,6 +4,7 @@ import com.cloudorz.openmonitor.core.data.ipc.DaemonClient
 import com.cloudorz.openmonitor.core.data.ipc.DiagIndicationFrame
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
@@ -54,6 +55,11 @@ class DiagRepository @Inject constructor(
             else -> null
         }
     }
+
+    /** Daemon connectivity. The indication subscription is per connection
+     *  (the daemon drops it on disconnect), so consumers must call
+     *  [subscribe] again each time this turns true. */
+    val connected: StateFlow<Boolean> = daemon.connected
 
     suspend fun subscribe(): Boolean = daemon.diagSubscribe()
 

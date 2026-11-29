@@ -16,8 +16,11 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -39,16 +42,16 @@ internal const val MAX_BUFFERED_EVENTS: Int = 1000
  * Production [EventsDataSource] backed by the daemon's `cellular_event`
  * push channel (`daemon-rust/src/events`).
  *
- * On [start] we issue `events_subscribe` (an RPC ack) and begin
- * collecting `cellularEvents` from [DaemonClient]. Each pushed
+ * On [start] we begin collecting `cellularEvents` from [DaemonClient] and
+ * issue `events_subscribe` (an RPC ack) on every connect. Each pushed
  * `CellularEvent` JSON is mapped via [mapEvent] and appended to a
  * bounded ring buffer.
  *
  * Same caveat as `DaemonSignalingDataSource`: the surrounding
- * `MonitorLauncher` is responsible for `DaemonClient.connect()`. If the
- * daemon isn't reachable when [start] runs we log and bail; the UI
- * shows an empty list until reconnect lands and the next subscribe
- * succeeds.
+ * `MonitorLauncher` is responsible for `DaemonClient.connect()`. The
+ * daemon's subscription is per connection, so it is re-issued each time
+ * [DaemonClient.connected] turns true; until then the UI shows an empty
+ * list.
  */
 @Singleton
 class DaemonEventsDataSource @Inject constructor(
@@ -59,7 +62,12 @@ class DaemonEventsDataSource @Inject constructor(
     override val events: StateFlow<List<CellularEvent>> = _events.asStateFlow()
 
     private var scope: CoroutineScope? = null
-    private var collectJob: Job? = null
+    @Volatile private var collectJob: Job? = null
+
+    // Outlives [scope] so stop()'s unsubscribe actually reaches the wire;
+    // [rpcMutex] keeps subscribe / unsubscribe RPCs in order.
+    private val rpcScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val rpcMutex = Mutex()
 
     override fun start() {
         if (collectJob?.isActive == true) return
@@ -67,13 +75,19 @@ class DaemonEventsDataSource @Inject constructor(
         scope = s
 
         collectJob = s.launch {
-            // Best-effort subscribe — if the daemon isn't connected yet we
-            // still attach to the flow so events arriving after a later
-            // reconnect are picked up.
-            runCatching {
-                daemonClient.sendRequest("events_subscribe")
-            }.onFailure { e ->
-                Log.w(TAG, "events_subscribe failed: ${e.message}")
+            // The daemon's events receiver lives on the connection, so
+            // (re-)subscribe on every connect. `connected` is a StateFlow:
+            // this covers "already connected" and every later reconnect.
+            launch {
+                daemonClient.connected.filter { it }.collect {
+                    rpcMutex.withLock {
+                        runCatching {
+                            daemonClient.sendRequest("events_subscribe")
+                        }.onFailure { e ->
+                            Log.w(TAG, "events_subscribe failed: ${e.message}")
+                        }
+                    }
+                }
             }
 
             daemonClient.cellularEvents.collect { frame ->
@@ -88,18 +102,24 @@ class DaemonEventsDataSource @Inject constructor(
     }
 
     override fun stop() {
+        if (scope == null) return
         collectJob?.cancel()
         collectJob = null
-        // Fire-and-forget unsubscribe. Same pattern as the signaling tab:
-        // if the socket is already torn down the daemon will prune the
-        // receiver on disconnect anyway.
-        scope?.launch {
-            runCatching {
-                daemonClient.sendRequest("events_unsubscribe")
-            }
-        }
         scope?.cancel()
         scope = null
+        // Fire-and-forget unsubscribe on a scope that isn't being cancelled.
+        // If the socket is already torn down the daemon prunes the receiver
+        // on disconnect anyway. Skipped when a newer start() has taken over
+        // by the time we hold the lock — its subscribe must win.
+        rpcScope.launch {
+            rpcMutex.withLock {
+                if (collectJob == null) {
+                    runCatching {
+                        daemonClient.sendRequest("events_unsubscribe")
+                    }
+                }
+            }
+        }
     }
 
     private fun appendBounded(ev: CellularEvent) {

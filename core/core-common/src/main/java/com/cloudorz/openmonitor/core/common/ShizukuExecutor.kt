@@ -13,8 +13,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import rikka.shizuku.Shizuku
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -34,7 +37,11 @@ class ShizukuExecutor @Inject constructor() : ShellExecutor {
     companion object {
         private const val TAG = "OM-ShizukuExecutor"
         private const val SHIZUKU_PERMISSION_REQUEST_CODE = 1001
-        private const val IPC_TIMEOUT_MS = 10_000L
+        /** Client-side bound on one Binder call. Must exceed the service's
+         *  own 30 s process timeout (+ reader grace) so a legitimately slow
+         *  command still returns its result; this only catches a wedged
+         *  service. */
+        private const val IPC_TIMEOUT_MS = 40_000L
     }
 
     // Binder alive state — updated by Shizuku's global listeners.
@@ -83,6 +90,26 @@ class ShizukuExecutor @Inject constructor() : ShellExecutor {
 
     @Volatile
     private var shellService: IShellService? = null
+
+    // Binder calls are blocking and can't be cancelled or interrupted, so a
+    // coroutine timeout around them never fires. Run them here instead and
+    // abandon the call (not the thread) when the caller's timeout expires.
+    private val ipcExecutor = Executors.newCachedThreadPool { r ->
+        Thread(r, "om-shizuku-ipc").apply { isDaemon = true }
+    }
+
+    /** Runs [call] with a real [timeoutMs] bound; null on timeout. */
+    private fun <T> callWithTimeout(timeoutMs: Long, call: () -> T): T? {
+        val future = ipcExecutor.submit<T> { call() }
+        return try {
+            future.get(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+            future.cancel(true)
+            null
+        } catch (e: ExecutionException) {
+            throw (e.cause as? Exception) ?: e
+        }
+    }
 
     @Volatile
     private var bound = false
@@ -186,11 +213,13 @@ class ShizukuExecutor @Inject constructor() : ShellExecutor {
             }
             Log.i(TAG, "shellService connected after waiting")
         }
+        val svc: IShellService = service
 
         try {
-            // Wrap Binder IPC in timeout to prevent indefinite blocking
-            val raw = withTimeoutOrNull(IPC_TIMEOUT_MS) {
-                service.executeCommand(command)
+            // Bound the Binder IPC so a wedged service can't block the caller
+            // indefinitely; a timed-out service is treated as stale.
+            val raw = callWithTimeout(IPC_TIMEOUT_MS) {
+                svc.executeCommand(command)
             }
             if (raw == null) {
                 shellService = null
@@ -216,7 +245,8 @@ class ShizukuExecutor @Inject constructor() : ShellExecutor {
 
     override suspend fun readFile(path: String): String? = withContext(Dispatchers.IO) {
         try {
-            shellService?.readFileContent(path)
+            val service = shellService ?: return@withContext null
+            callWithTimeout(IPC_TIMEOUT_MS) { service.readFileContent(path) }
         } catch (e: Exception) {
             Log.d(TAG, "readFile failed: $path", e)
             null

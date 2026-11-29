@@ -62,6 +62,14 @@ private const val TIME_WINDOW_TICK_MS = 30_000L
 private const val DAEMON_SAMPLE_INTERVAL_MS = 5_000L
 
 /**
+ * Longest step between consecutive full-resolution rows that still counts
+ * as continuous sampling. Anything longer is a recording-off / reboot /
+ * daemon-down / suspend gap and must not be integrated as if the next
+ * sample's state held throughout.
+ */
+private const val MAX_SAMPLE_GAP_MS = DAEMON_SAMPLE_INTERVAL_MS * 6
+
+/**
  * Rolling live-current buffer depth. 60 × 500 ms daemon snapshot cadence
  * ≈ 30 s of sparkline history — long enough to read trends, short enough
  * to feel instantaneous when plug/unplug transitions happen.
@@ -154,6 +162,14 @@ class BatteryViewModel @Inject constructor(
     val chartData: StateFlow<List<BatteryChartPoint>> = chartRecords
         .map { points -> downsample(points, timeRange.value) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /**
+     * Energy discharged over the window, integrated on full-resolution
+     * [chartRecords] (the decimated [chartData] stretches each step ~10×).
+     */
+    val dischargedEnergyWh: StateFlow<Double> = chartRecords
+        .map { computeDischargedWh(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
 
     /**
      * Per-app aggregate. Previously a one-shot snapshot — repository now
@@ -258,28 +274,27 @@ class BatteryViewModel @Inject constructor(
         points: List<BatteryChartPoint>,
         battery: BatteryStatus,
     ): BatteryEstimation {
+        // Screen-on time covers the whole window (it sits next to the
+        // window-wide stats in the chart footer), so compute it before the
+        // 30-minute slice and its early returns.
+        val screenOnMs = computeScreenOnMs(points)
+
         // Use last 30 minutes of data for estimation
         val now = System.currentTimeMillis()
         val recent = points.filter { it.timestamp > now - 30 * 60 * 1000L }
         if (recent.size < 2) {
-            return BatteryEstimation(0, 0.0, 0.0, 0)
+            return BatteryEstimation(0, 0.0, 0.0, screenOnMs)
         }
 
         val first = recent.first()
         val last = recent.last()
         val elapsedMinutes = (last.timestamp - first.timestamp) / 60_000.0
         if (elapsedMinutes < 1) {
-            return BatteryEstimation(0, 0.0, 0.0, 0)
+            return BatteryEstimation(0, 0.0, 0.0, screenOnMs)
         }
 
         val drainRate = (first.capacity - last.capacity) / elapsedMinutes
         val avgPower = recent.map { abs(it.displayPowerW) }.average()
-        // `isScreenOn` comes straight from the daemon's CSV column, so we
-        // don't rely on "pkg non-empty" as a proxy any more. The 5 s
-        // multiplier matches the daemon's om-batt cadence; if that ever
-        // becomes configurable we'll need to thread the real interval
-        // through from the data source.
-        val screenOnMs = recent.count { it.isScreenOn } * DAEMON_SAMPLE_INTERVAL_MS
 
         val remaining = if (battery.isCharging) {
             if (drainRate >= 0) 0 else ((100 - battery.capacity) / abs(drainRate)).toInt()
@@ -294,4 +309,37 @@ class BatteryViewModel @Inject constructor(
             screenOnTimeMs = screenOnMs,
         )
     }
+}
+
+/**
+ * Screen-on time summed from the real gaps between consecutive rows (the
+ * left row's `isScreenOn` holds for the step), so it doesn't depend on the
+ * sample cadence. `isScreenOn` comes straight from the daemon's CSV column.
+ * Steps longer than [MAX_SAMPLE_GAP_MS] are sampling gaps and are skipped.
+ */
+internal fun computeScreenOnMs(points: List<BatteryChartPoint>): Long {
+    var total = 0L
+    for (i in 1 until points.size) {
+        val dt = points[i].timestamp - points[i - 1].timestamp
+        if (dt <= 0 || dt > MAX_SAMPLE_GAP_MS) continue
+        if (points[i - 1].isScreenOn) total += dt
+    }
+    return total
+}
+
+/**
+ * Energy drawn from the battery while not charging. Power is Linux-signed
+ * (discharge negative) so we take the magnitude and skip charging steps
+ * rather than letting charge and discharge cancel. Steps longer than
+ * [MAX_SAMPLE_GAP_MS] are sampling gaps and are skipped.
+ */
+internal fun computeDischargedWh(points: List<BatteryChartPoint>): Double {
+    var totalWs = 0.0
+    for (i in 1 until points.size) {
+        val dtMs = points[i].timestamp - points[i - 1].timestamp
+        if (dtMs <= 0 || dtMs > MAX_SAMPLE_GAP_MS) continue
+        val p = points[i - 1]
+        if (!p.isCharging) totalWs += abs(p.displayPowerW) * dtMs / 1000.0
+    }
+    return totalWs / 3600.0
 }

@@ -229,8 +229,14 @@ pub fn lock(hz: u32) -> Result<Value, String> {
         // Snapshot originals once per lock cycle — a retry after a partial
         // failure must not capture our own half-written values. Mark locked
         // before writing so unlock can always roll back.
-        if st.saved.is_empty() {
-            st.saved = rate_settings().into_iter().map(|(ns, k)| (ns, k, setting_get(ns, k))).collect();
+        // Keys already in `saved` keep their original; any key missing (first
+        // lock, or restored by a partially failed unlock, which keeps only
+        // the unrestored keys) is captured now, while it holds the original.
+        for (ns, k) in rate_settings() {
+            if !st.saved.iter().any(|(sns, sk, _)| *sns == ns && *sk == k) {
+                let v = setting_get(ns, k);
+                st.saved.push((ns, k, v));
+            }
         }
         st.hz = Some(hz);
         for (ns, k) in rate_settings() {
@@ -256,11 +262,9 @@ pub fn unlock() -> Result<Value, String> {
         }
     }
 
-    let saved = {
-        let mut st = LOCK.lock().map_err(|e| e.to_string())?;
-        st.hz = None;
-        std::mem::take(&mut st.saved)
-    };
+    // Keep the originals in LOCK until they are restored: a retry after a
+    // partial failure must restore them, not fall into the fallback below.
+    let saved = LOCK.lock().map_err(|e| e.to_string())?.saved.clone();
     if saved.is_empty() {
         // Lock from a previous daemon instance: originals are gone. Unset
         // the floor and open the ceiling to the fastest mode.
@@ -273,9 +277,31 @@ pub fn unlock() -> Result<Value, String> {
     } else {
         // Restoring the settings is also what makes DisplayModeDirector push
         // fresh specs to SurfaceFlinger.
-        for (ns, k, v) in &saved {
-            setting_put(ns, k, v.as_deref())?;
+        // Best-effort: try every key, keep only the ones whose write failed.
+        // A read-back mismatch (vendor service reasserting its own value) is
+        // not something a retry can fix, so it only warns.
+        let mut failed = Vec::new();
+        let mut errs = Vec::new();
+        for (ns, k, v) in saved {
+            if let Err(e) = setting_write(ns, k, v.as_deref()) {
+                log::warn!("refresh: restore {ns}/{k} failed: {e}");
+                errs.push(e);
+                failed.push((ns, k, v));
+            } else if let Some(want) = v.as_deref() {
+                if let Err(e) = setting_verify(ns, k, want) {
+                    log::warn!("refresh: restore {e}");
+                }
+            }
         }
+        if !failed.is_empty() {
+            LOCK.lock().map_err(|e| e.to_string())?.saved = failed;
+            return Err(errs.join("; "));
+        }
+    }
+    {
+        let mut st = LOCK.lock().map_err(|e| e.to_string())?;
+        st.hz = None;
+        st.saved.clear();
     }
     log::info!("refresh: unlocked");
     state()
@@ -416,6 +442,15 @@ fn setting_get(ns: &str, key: &str) -> Option<String> {
 
 /// `Some` = put + read-back check, `None` = delete.
 fn setting_put(ns: &str, key: &str, value: Option<&str>) -> Result<(), String> {
+    setting_write(ns, key, value)?;
+    match value {
+        Some(want) => setting_verify(ns, key, want),
+        None => Ok(()),
+    }
+}
+
+/// `settings put` (or `delete` for `None`) without reading back.
+fn setting_write(ns: &str, key: &str, value: Option<&str>) -> Result<(), String> {
     let argv = match value {
         Some(v) => vec!["settings", "put", ns, key, v],
         None => vec!["settings", "delete", ns, key],
@@ -424,7 +459,11 @@ fn setting_put(ns: &str, key: &str, value: Option<&str>) -> Result<(), String> {
     if !ok {
         return Err(format!("{argv:?} failed"));
     }
-    let Some(want) = value else { return Ok(()) };
+    Ok(())
+}
+
+/// Read `ns/key` back and check it took `want` (numerically when both parse).
+fn setting_verify(ns: &str, key: &str, want: &str) -> Result<(), String> {
     let got = setting_get(ns, key);
     let same = match (got.as_deref().and_then(|g| g.parse::<f32>().ok()), want.parse::<f32>().ok()) {
         (Some(a), Some(b)) => (a - b).abs() < 0.01,

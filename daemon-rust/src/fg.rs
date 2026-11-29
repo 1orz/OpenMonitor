@@ -87,18 +87,27 @@ fn get_focused() -> Option<FocusInfo> {
 
 // ── Screen-on detection ─────────────────────────────────────────────
 
-/// Check `dumpsys power` for `mWakefulness=Awake` / `mWakefulness=Asleep`.
-/// On failure, default to `true` (screen on).
+/// Check `dumpsys power` for the wakefulness state. On failure, default to
+/// `true` (screen on).
 fn get_screen_on() -> bool {
     let out = binder::dumpsys("power", &[], CMD_TIMEOUT);
     if out.is_empty() {
         return true; // default
     }
-    let text = String::from_utf8_lossy(&out);
+    parse_screen_on(&String::from_utf8_lossy(&out))
+}
+
+/// Parse `mWakefulness=` (or `mWakefulnessRaw=` on some builds). Awake is
+/// interactive and Dreaming is a lit screensaver; Dozing (AOD / ambient
+/// display) and Asleep count as screen off.
+fn parse_screen_on(text: &str) -> bool {
     for line in text.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("mWakefulness=") {
-            return !rest.starts_with("Asleep");
+        let t = line.trim();
+        let rest = t
+            .strip_prefix("mWakefulness=")
+            .or_else(|| t.strip_prefix("mWakefulnessRaw="));
+        if let Some(rest) = rest {
+            return rest.starts_with("Awake") || rest.starts_with("Dreaming");
         }
     }
     true // default if field not found
@@ -108,22 +117,15 @@ fn get_screen_on() -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::parse_screen_on;
+
     #[test]
     fn screen_on_parsing() {
-        // `get_screen_on` shells out, so we can only exercise the parser
-        // shape here. The substantive parser tests live in `focus` module.
-        let awake_line = "mWakefulness=Awake";
-        assert!(!awake_line
-            .trim()
-            .strip_prefix("mWakefulness=")
-            .unwrap()
-            .starts_with("Asleep"));
-
-        let asleep_line = "mWakefulness=Asleep";
-        assert!(asleep_line
-            .trim()
-            .strip_prefix("mWakefulness=")
-            .unwrap()
-            .starts_with("Asleep"));
+        assert!(parse_screen_on("Power Manager State:\n  mWakefulness=Awake\n"));
+        assert!(parse_screen_on("  mWakefulness=Dreaming"));
+        assert!(!parse_screen_on("  mWakefulness=Dozing"));
+        assert!(!parse_screen_on("  mWakefulness=Asleep"));
+        assert!(!parse_screen_on("  mWakefulnessRaw=Dozing"));
+        assert!(parse_screen_on("no such field")); // default
     }
 }

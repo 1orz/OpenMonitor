@@ -12,10 +12,14 @@
 //! timing leaks; the daemon emits `auth_ok` (carrying its identity) only after
 //! `client_proof` checks out.
 //!
-//! The handshake keeps other apps on the device from driving the privileged
-//! daemon. `K` is generated per checkout (see `rotateHandshakeKey` in the root
-//! build script) and never committed; `MonitorLauncher` self-heals when the
-//! live daemon still holds a previous `K` after an APK update.
+//! `K` ships inside the APK, which every app on the device can read, so the
+//! handshake alone does not keep other apps from driving the privileged
+//! daemon. The primary control is the peer-UID check in
+//! [`crate::peer_uid`], applied in `ipc::serve` before the handshake runs;
+//! HMAC is defence in depth. `K` is generated per checkout (see
+//! `rotateHandshakeKey` in the root build script) and never committed;
+//! `MonitorLauncher` self-heals when the live daemon still holds a previous
+//! `K` after an APK update.
 
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;

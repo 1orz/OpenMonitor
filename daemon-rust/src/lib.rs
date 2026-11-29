@@ -29,6 +29,7 @@ pub mod launcher;
 pub mod logging;
 pub mod logtap;
 pub mod pcap_writer;
+pub mod peer_uid;
 pub mod perfetto;
 pub mod procops;
 pub mod refresh;

@@ -86,7 +86,9 @@ pub fn start(path: PathBuf) -> Result<PathBuf, CaptureError> {
     let writer = PcapFileWriter::create(path.clone())?;
     let resolved = writer.path().clone();
     let stop_flag = Arc::new(AtomicBool::new(false));
-    let rx = diag_log_stream::global().subscribe();
+    // Live-only: the replay buffer holds records from before Start (possibly
+    // from a previous capture), which would leak stale frames into the file.
+    let rx = diag_log_stream::global().subscribe_live();
 
     let stop_clone = stop_flag.clone();
     let join = thread::Builder::new()

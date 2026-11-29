@@ -43,10 +43,10 @@
 
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -54,6 +54,7 @@ use crate::auth::{compute_proof, verify_proof, AuthConfig, ROLE_C2S, ROLE_S2C};
 use crate::battery::BatteryController;
 use crate::diag::json as diag_json;
 use crate::diag::session::{DiagIndication, DiagSession};
+use crate::peer_uid::{self, PeerPolicy};
 use crate::procops;
 use crate::snapshot::{SnapshotData, SnapshotStore, TopicStore};
 use crate::watchdog::Watchdog;
@@ -202,9 +203,23 @@ pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
 pub const MIN_SUBSCRIBE_INTERVAL_MS: u32 = 100;
 pub const DEFAULT_SUBSCRIBE_INTERVAL_MS: u32 = 500;
 
-/// How long handshake reads/writes may block before we declare the peer dead.
+/// Absolute deadline for the whole handshake (not per read), so a peer that
+/// trickles one byte at a time can't hold a worker thread indefinitely.
 /// Loopback should complete the 2-RTT exchange in milliseconds.
 const HANDSHAKE_TIMEOUT_MS: u64 = 3_000;
+
+/// `hello` / `auth_response` are both < 200 bytes; don't let an
+/// unauthenticated peer make us allocate a full [`MAX_FRAME_BYTES`].
+const HANDSHAKE_MAX_FRAME_BYTES: usize = 1024;
+
+/// Cap on connections still in the handshake. Each slot frees within
+/// [`HANDSHAKE_TIMEOUT_MS`], so a flood can delay the real app by at most
+/// that long instead of exhausting threads. Authenticated sessions don't count.
+const MAX_PENDING_HANDSHAKES: usize = 16;
+
+/// After auth a stalled reader (e.g. a frozen cached app) must not block the
+/// connection thread forever in `write_all` while push queues keep growing.
+const POST_AUTH_WRITE_TIMEOUT_MS: u64 = 5_000;
 
 /// Bind `127.0.0.1:9876` and accept connections until `exit_flag` flips.
 #[allow(clippy::too_many_arguments)]
@@ -234,12 +249,40 @@ pub fn serve(
     );
 
     let next_conn_id = Arc::new(AtomicU64::new(1));
+    let pending_handshakes = Arc::new(AtomicUsize::new(0));
+    let mut peer_policy = PeerPolicy::new();
 
     while !exit_flag.load(Ordering::Acquire) {
         match listener.accept() {
             Ok((stream, addr)) => {
                 let id = next_conn_id.fetch_add(1, Ordering::Relaxed);
                 log::info!("conn#{id}: accepted from {addr}");
+                // Primary access control: the kernel-reported owner of the
+                // client socket. The HMAC key ships in the APK, so on its own
+                // it can't keep other apps out (see crate::peer_uid).
+                let uid = stream
+                    .local_addr()
+                    .ok()
+                    .and_then(|local| peer_uid::peer_uid(addr, local));
+                match uid {
+                    Some(uid) if peer_policy.allows(uid) => {}
+                    Some(uid) => {
+                        log::warn!("conn#{id}: rejected peer uid {uid}");
+                        continue;
+                    }
+                    None => {
+                        log::warn!("conn#{id}: rejected — could not resolve peer uid for {addr}");
+                        continue;
+                    }
+                }
+                let Some(pending) = PendingHandshake::acquire(&pending_handshakes) else {
+                    log::warn!("conn#{id}: rejected — {MAX_PENDING_HANDSHAKES} handshakes already pending");
+                    continue;
+                };
+                // BSD-derived stacks hand out accepted sockets with the
+                // listener's O_NONBLOCK; the per-connection code relies on
+                // blocking reads with SO_RCVTIMEO.
+                let _ = stream.set_nonblocking(false);
                 let store = store.clone();
                 let topics = topics.clone();
                 let battery = battery_ctrl.clone();
@@ -248,10 +291,12 @@ pub fn serve(
                 let info = info.clone();
                 let wd = watchdog.clone();
                 let cfg = auth_cfg;
-                thread::Builder::new()
+                if let Err(e) = thread::Builder::new()
                     .name(format!("om-conn-{id}"))
-                    .spawn(move || handle_tcp(id, stream, cfg, store, topics, battery, data_dir, info, wd, exit))
-                    .ok();
+                    .spawn(move || handle_tcp(id, stream, pending, cfg, store, topics, battery, data_dir, info, wd, exit))
+                {
+                    log::error!("conn#{id}: spawn connection thread failed: {e}");
+                }
             }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
             Err(e) => {
@@ -267,12 +312,34 @@ pub fn serve(
     Ok(())
 }
 
+/// RAII slot in the pending-handshake counter; released when the handshake
+/// finishes (either way) or the connection thread never starts.
+struct PendingHandshake(Arc<AtomicUsize>);
+
+impl PendingHandshake {
+    fn acquire(counter: &Arc<AtomicUsize>) -> Option<Self> {
+        counter
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < MAX_PENDING_HANDSHAKES).then_some(n + 1)
+            })
+            .ok()
+            .map(|_| PendingHandshake(counter.clone()))
+    }
+}
+
+impl Drop for PendingHandshake {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 // ---- per-connection handler -----------------------------------------------
 
 #[allow(clippy::too_many_arguments)]
 fn handle_tcp(
     id: u64,
     mut stream: TcpStream,
+    pending: PendingHandshake,
     auth_cfg: AuthConfig,
     store: SnapshotStore,
     topics: TopicStore,
@@ -283,14 +350,21 @@ fn handle_tcp(
     exit_flag: Arc<AtomicBool>,
 ) {
     // Bound the handshake — a peer that opens a TCP socket and never speaks
-    // would otherwise tie up a worker thread forever.
+    // would otherwise tie up a worker thread forever. perform_handshake
+    // narrows these to the remaining time before each read / write.
     let _ = stream.set_read_timeout(Some(Duration::from_millis(HANDSHAKE_TIMEOUT_MS)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(HANDSHAKE_TIMEOUT_MS)));
 
-    match perform_handshake(id, &mut stream, &auth_cfg) {
+    let deadline = Instant::now() + Duration::from_millis(HANDSHAKE_TIMEOUT_MS);
+    let result = perform_handshake(id, &mut stream, &auth_cfg, deadline);
+    drop(pending);
+    match result {
         Ok(()) => {}
         Err(reason) => {
             log::warn!("conn#{id}: handshake rejected: {reason}");
+            // The write timeout may have been narrowed to a sliver of the
+            // expired handshake deadline; give the rejection a fresh bound.
+            let _ = stream.set_write_timeout(Some(Duration::from_millis(1_000)));
             let _ = write_json(
                 &mut stream,
                 &DaemonFrame::AuthFail { reason: reason.clone() },
@@ -309,6 +383,9 @@ fn handle_tcp(
         pid: info.pid,
         start_time_ms: info.start_time_ms,
     };
+    // perform_handshake narrowed the write timeout to whatever was left of
+    // the deadline; restore the post-auth bound before writing again.
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(POST_AUTH_WRITE_TIMEOUT_MS)));
     if let Err(e) = write_json(&mut stream, &auth_ok) {
         log::warn!("conn#{id}: write auth_ok failed: {e}");
         return;
@@ -317,20 +394,24 @@ fn handle_tcp(
     // Switch to a short read timeout so the main loop can poll exit_flag /
     // pump scheduled snapshot pushes. Mirrors the v5 UDS code path.
     let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
-    let _ = stream.set_write_timeout(None);
 
     handle_connection_inner(id, stream, store, topics, battery_ctrl, data_dir, info, watchdog, exit_flag);
 }
 
 /// Run the 4-message HMAC handshake, returning Ok(()) on success or a
 /// human-readable rejection reason which the caller forwards to the peer.
-fn perform_handshake(id: u64, stream: &mut TcpStream, cfg: &AuthConfig) -> Result<(), String> {
+fn perform_handshake(
+    id: u64,
+    stream: &mut TcpStream,
+    cfg: &AuthConfig,
+    deadline: Instant,
+) -> Result<(), String> {
     if cfg.is_sentinel() {
         return Err("daemon built without OPENMONITOR_HANDSHAKE_KEY".into());
     }
 
     // 1. Client → Server: hello.
-    let payload = match read_frame(stream) {
+    let payload = match read_handshake_frame(stream, deadline) {
         Ok(Some(p)) => p,
         Ok(None) => return Err("peer closed before hello".into()),
         Err(e) => return Err(format!("read hello failed: {e}")),
@@ -357,10 +438,15 @@ fn perform_handshake(id: u64, stream: &mut TcpStream, cfg: &AuthConfig) -> Resul
         server_nonce: encode_hex(&s_nonce),
         server_proof: encode_hex(&server_proof),
     };
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err("handshake deadline exceeded".into());
+    }
+    let _ = stream.set_write_timeout(Some(remaining));
     write_json(stream, &server_hello).map_err(|e| format!("write server_hello: {e}"))?;
 
     // 3. Client → Server: auth_response.
-    let payload = match read_frame(stream) {
+    let payload = match read_handshake_frame(stream, deadline) {
         Ok(Some(p)) => p,
         Ok(None) => return Err("peer closed after server_hello".into()),
         Err(e) => return Err(format!("read auth_response failed: {e}")),
@@ -387,7 +473,7 @@ fn perform_handshake(id: u64, stream: &mut TcpStream, cfg: &AuthConfig) -> Resul
 #[allow(clippy::too_many_arguments)]
 fn handle_connection_inner<S: Read + Write>(
     id: u64,
-    mut stream: S,
+    stream: S,
     store: SnapshotStore,
     topics: TopicStore,
     battery_ctrl: Option<Arc<BatteryController>>,
@@ -398,6 +484,11 @@ fn handle_connection_inner<S: Read + Write>(
 ) {
     let _ = info; // identity already sent in caller
 
+    // Any write error (incl. the post-auth write timeout) may have left a
+    // partial frame on the wire, so it is fatal for the whole connection;
+    // returning drops every push receiver and the buses prune them.
+    let mut stream = StickyWriteError::new(stream);
+    let mut reader = FrameReader::new();
     let mut subscribe_interval: Option<u32> = None;
     let mut diag_indication_rx: Option<mpsc::Receiver<DiagIndication>> = None;
     let mut diag_log_rx: Option<mpsc::Receiver<crate::diag_log::DiagLogRecord>> = None;
@@ -408,8 +499,12 @@ fn handle_connection_inner<S: Read + Write>(
         if exit_flag.load(Ordering::Acquire) {
             break;
         }
+        if stream.failed() {
+            log::warn!("conn#{id}: write failed, closing");
+            break;
+        }
 
-        match read_frame(&mut stream) {
+        match reader.next_frame(&mut stream) {
             Ok(Some(payload)) => {
                 let cmd: ClientCmd = match serde_json::from_slice(&payload) {
                     Ok(c) => c,
@@ -983,39 +1078,175 @@ fn encode_hex(bytes: &[u8; 32]) -> String {
     s
 }
 
+/// Byte-wise so peer-controlled non-ASCII input can't land a `str` slice
+/// inside a UTF-8 char (a panic, i.e. an abort under `panic = "abort"`).
 fn decode_hex_32(hex: &str) -> Result<[u8; 32], String> {
-    let hex = hex.trim();
+    let hex = hex.trim().as_bytes();
     if hex.len() != 64 {
         return Err(format!("expected 64 hex chars, got {}", hex.len()));
     }
+    let nibble = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
     let mut out = [0u8; 32];
-    for i in 0..32 {
-        let byte = &hex[i * 2..i * 2 + 2];
-        out[i] = u8::from_str_radix(byte, 16)
-            .map_err(|_| format!("non-hex byte at position {}", i * 2))?;
+    for (i, pair) in hex.chunks_exact(2).enumerate() {
+        match (nibble(pair[0]), nibble(pair[1])) {
+            (Some(h), Some(l)) => out[i] = (h << 4) | l,
+            _ => return Err(format!("non-hex byte at position {}", i * 2)),
+        }
     }
     Ok(out)
 }
 
 // ---- framing ---------------------------------------------------------------
 
-fn read_frame<S: Read>(stream: &mut S) -> io::Result<Option<Vec<u8>>> {
+/// Read one handshake frame, capped at [`HANDSHAKE_MAX_FRAME_BYTES`] and
+/// bounded by the absolute `deadline`. A timeout here aborts the handshake,
+/// so losing a partial frame doesn't matter.
+fn read_handshake_frame(stream: &mut TcpStream, deadline: Instant) -> io::Result<Option<Vec<u8>>> {
     let mut len_buf = [0u8; 4];
-    match stream.read_exact(&mut len_buf) {
+    match read_exact_until(stream, &mut len_buf, deadline) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
         Err(e) => return Err(e),
     }
     let len = u32::from_be_bytes(len_buf) as usize;
-    if len > MAX_FRAME_BYTES {
+    if len > HANDSHAKE_MAX_FRAME_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("frame too large: {len} > {MAX_FRAME_BYTES}"),
+            format!("handshake frame too large: {len} > {HANDSHAKE_MAX_FRAME_BYTES}"),
         ));
     }
     let mut buf = vec![0u8; len];
-    stream.read_exact(&mut buf)?;
+    read_exact_until(stream, &mut buf, deadline)?;
     Ok(Some(buf))
+}
+
+/// `read_exact` whose total wait is bounded by `deadline` rather than by a
+/// per-`recv` timeout.
+fn read_exact_until(stream: &mut TcpStream, buf: &mut [u8], deadline: Instant) -> io::Result<()> {
+    let mut filled = 0;
+    while filled < buf.len() {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "handshake deadline exceeded"));
+        }
+        stream.set_read_timeout(Some(remaining))?;
+        match stream.read(&mut buf[filled..]) {
+            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(n) => filled += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+/// Resumable post-auth frame reader. The connection runs with a 50 ms read
+/// timeout; with plain `read_exact` a timeout mid-frame would discard the
+/// bytes already consumed and desynchronise the stream. Here partial frames
+/// stay buffered until the rest arrives.
+struct FrameReader {
+    buf: Vec<u8>,
+    scratch: Vec<u8>,
+}
+
+impl FrameReader {
+    fn new() -> Self {
+        Self { buf: Vec::new(), scratch: vec![0u8; 64 * 1024] }
+    }
+
+    /// Next complete frame. Returns a buffered one without touching the
+    /// stream; otherwise does at most one `read`. `Ok(None)` = clean EOF
+    /// between frames; `WouldBlock` / `TimedOut` = no complete frame yet.
+    fn next_frame<S: Read>(&mut self, stream: &mut S) -> io::Result<Option<Vec<u8>>> {
+        if let Some(frame) = self.take()? {
+            return Ok(Some(frame));
+        }
+        match stream.read(&mut self.scratch) {
+            Ok(0) if self.buf.is_empty() => Ok(None),
+            Ok(0) => Err(io::Error::new(io::ErrorKind::UnexpectedEof, "peer closed mid-frame")),
+            Ok(n) => {
+                self.buf.extend_from_slice(&self.scratch[..n]);
+                match self.take()? {
+                    Some(frame) => Ok(Some(frame)),
+                    None => Err(io::ErrorKind::WouldBlock.into()),
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => Err(io::ErrorKind::WouldBlock.into()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Pop one complete frame from the buffer, if any.
+    fn take(&mut self) -> io::Result<Option<Vec<u8>>> {
+        if self.buf.len() < 4 {
+            return Ok(None);
+        }
+        let len = u32::from_be_bytes([self.buf[0], self.buf[1], self.buf[2], self.buf[3]]) as usize;
+        if len > MAX_FRAME_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("frame too large: {len} > {MAX_FRAME_BYTES}"),
+            ));
+        }
+        if self.buf.len() < 4 + len {
+            return Ok(None);
+        }
+        let frame = self.buf[4..4 + len].to_vec();
+        self.buf.drain(..4 + len);
+        Ok(Some(frame))
+    }
+}
+
+/// Stream wrapper that latches the first write error and fails every later
+/// write immediately, so the many fire-and-forget `write_json` /
+/// `send_response` call sites can't keep writing into a desynchronised
+/// stream; the main loop checks [`StickyWriteError::failed`] and closes.
+struct StickyWriteError<S> {
+    inner: S,
+    failed: bool,
+}
+
+impl<S> StickyWriteError<S> {
+    fn new(inner: S) -> Self {
+        Self { inner, failed: false }
+    }
+
+    fn failed(&self) -> bool {
+        self.failed
+    }
+
+    fn latch<T>(&mut self, r: io::Result<T>) -> io::Result<T> {
+        if let Err(e) = &r {
+            if e.kind() != io::ErrorKind::Interrupted {
+                self.failed = true;
+            }
+        }
+        r
+    }
+}
+
+impl<S: Read> Read for StickyWriteError<S> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.inner.read(buf)
+    }
+}
+
+impl<S: Write> Write for StickyWriteError<S> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.failed {
+            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "earlier write failed"));
+        }
+        let r = self.inner.write(buf);
+        self.latch(r)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if self.failed {
+            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "earlier write failed"));
+        }
+        let r = self.inner.flush();
+        self.latch(r)
+    }
 }
 
 fn write_frame<S: Write>(stream: &mut S, payload: &[u8]) -> io::Result<()> {
@@ -1289,4 +1520,174 @@ fn send_response<S: Write, T: Serialize>(
 /// modern App opts in to live-only by sending `live: true` explicitly.
 fn default_live_true() -> bool {
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    #[test]
+    fn decode_hex_32_round_trip() {
+        let mut bytes = [0u8; 32];
+        for (i, b) in bytes.iter_mut().enumerate() {
+            *b = (i as u8).wrapping_mul(37);
+        }
+        assert_eq!(decode_hex_32(&encode_hex(&bytes)), Ok(bytes));
+        assert_eq!(decode_hex_32(&encode_hex(&bytes).to_uppercase()), Ok(bytes));
+    }
+
+    #[test]
+    fn decode_hex_32_rejects_non_ascii_without_panicking() {
+        // 64 bytes, but 'é' straddles the first 2-byte slice boundary.
+        let s = format!("a\u{e9}{}", "a".repeat(61));
+        assert_eq!(s.len(), 64);
+        assert!(decode_hex_32(&s).is_err());
+        assert!(decode_hex_32(&"\u{e9}".repeat(32)).is_err());
+    }
+
+    #[test]
+    fn decode_hex_32_rejects_sign_and_bad_length() {
+        // `u8::from_str_radix("+f", 16)` would accept this.
+        assert!(decode_hex_32(&format!("+f{}", "0".repeat(62))).is_err());
+        assert!(decode_hex_32(&"0".repeat(63)).is_err());
+    }
+
+    /// Yields its chunks one `read` at a time, then `WouldBlock` once
+    /// drained — like the 50 ms post-auth read timeout firing mid-frame.
+    struct Trickle {
+        chunks: Vec<Vec<u8>>,
+        eof: bool,
+    }
+
+    impl Read for Trickle {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.chunks.is_empty() {
+                return if self.eof { Ok(0) } else { Err(io::ErrorKind::WouldBlock.into()) };
+            }
+            let chunk = self.chunks.remove(0);
+            buf[..chunk.len()].copy_from_slice(&chunk);
+            Ok(chunk.len())
+        }
+    }
+
+    fn framed(payload: &[u8]) -> Vec<u8> {
+        let mut v = (payload.len() as u32).to_be_bytes().to_vec();
+        v.extend_from_slice(payload);
+        v
+    }
+
+    fn is_pending(r: &io::Result<Option<Vec<u8>>>) -> bool {
+        matches!(r, Err(e) if e.kind() == io::ErrorKind::WouldBlock)
+    }
+
+    #[test]
+    fn frame_reader_survives_timeouts_mid_frame() {
+        let a = framed(br#"{"cmd":"ping"}"#);
+        let b = framed(br#"{"cmd":"unsubscribe"}"#);
+        let mut both = a.clone();
+        both.extend_from_slice(&b);
+        // Split inside the header, inside the payload, and across frames.
+        let mut s = Trickle {
+            chunks: vec![both[..2].to_vec(), both[2..9].to_vec(), both[9..].to_vec()],
+            eof: false,
+        };
+        let mut r = FrameReader::new();
+        assert!(is_pending(&r.next_frame(&mut s)));
+        assert!(is_pending(&r.next_frame(&mut s)));
+        assert_eq!(r.next_frame(&mut s).unwrap().unwrap(), &a[4..]);
+        // Second frame was already buffered by the same read.
+        assert_eq!(r.next_frame(&mut s).unwrap().unwrap(), &b[4..]);
+        assert!(is_pending(&r.next_frame(&mut s)));
+    }
+
+    #[test]
+    fn frame_reader_eof_and_oversize() {
+        let mut s = Trickle { chunks: vec![], eof: true };
+        assert_eq!(FrameReader::new().next_frame(&mut s).unwrap(), None);
+
+        let mut s = Trickle { chunks: vec![vec![0, 0, 0, 5, b'x']], eof: true };
+        let mut r = FrameReader::new();
+        assert!(is_pending(&r.next_frame(&mut s)));
+        assert_eq!(r.next_frame(&mut s).unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+
+        let too_big = ((MAX_FRAME_BYTES + 1) as u32).to_be_bytes().to_vec();
+        let mut s = Trickle { chunks: vec![too_big], eof: false };
+        assert_eq!(FrameReader::new().next_frame(&mut s).unwrap_err().kind(), io::ErrorKind::InvalidData);
+    }
+
+    struct FailingWriter {
+        writes: usize,
+    }
+
+    impl Write for FailingWriter {
+        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+            self.writes += 1;
+            Err(io::ErrorKind::WouldBlock.into())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn sticky_write_error_latches() {
+        let mut s = StickyWriteError::new(FailingWriter { writes: 0 });
+        assert!(!s.failed());
+        assert!(write_json(&mut s, &DaemonFrame::Pong).is_err());
+        assert!(s.failed());
+        assert!(write_json(&mut s, &DaemonFrame::Pong).is_err());
+        // The second write never reached the (possibly blocking) socket.
+        assert_eq!(s.inner.writes, 1);
+    }
+
+    fn loopback_pair() -> (TcpStream, TcpStream) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        let (server, _) = l.accept().unwrap();
+        (client, server)
+    }
+
+    #[test]
+    fn handshake_frame_size_capped() {
+        let (mut client, mut server) = loopback_pair();
+        client.write_all(&((HANDSHAKE_MAX_FRAME_BYTES + 1) as u32).to_be_bytes()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let err = read_handshake_frame(&mut server, deadline).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn handshake_deadline_is_absolute() {
+        let (mut client, mut server) = loopback_pair();
+        // Trickle bytes faster than any per-read timeout would catch.
+        let writer = thread::spawn(move || {
+            let _ = client.write_all(&100u32.to_be_bytes());
+            for _ in 0..20 {
+                thread::sleep(Duration::from_millis(50));
+                if client.write_all(b"x").is_err() {
+                    break;
+                }
+            }
+        });
+        let start = Instant::now();
+        let deadline = start + Duration::from_millis(300);
+        let err = read_handshake_frame(&mut server, deadline).unwrap_err();
+        assert!(matches!(err.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock));
+        assert!(start.elapsed() < Duration::from_millis(600));
+        drop(server);
+        writer.join().unwrap();
+    }
+
+    #[test]
+    fn pending_handshake_cap() {
+        let counter = Arc::new(AtomicUsize::new(0));
+        let slots: Vec<_> = (0..MAX_PENDING_HANDSHAKES)
+            .map(|_| PendingHandshake::acquire(&counter).unwrap())
+            .collect();
+        assert!(PendingHandshake::acquire(&counter).is_none());
+        drop(slots);
+        assert_eq!(counter.load(Ordering::Acquire), 0);
+        assert!(PendingHandshake::acquire(&counter).is_some());
+    }
 }

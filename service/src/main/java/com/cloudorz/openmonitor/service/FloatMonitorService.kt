@@ -4,6 +4,8 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -12,6 +14,7 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import com.cloudorz.openmonitor.core.common.logging.Log
 import androidx.core.app.NotificationCompat
@@ -86,6 +89,13 @@ class FloatMonitorService : LifecycleService() {
         // than the overlay metrics loop on purpose: the shade is rarely
         // visible and every notify() re-renders a SystemUI row.
         private const val NOTIF_UPDATE_INTERVAL_MS = 3_000L
+
+        // Home-screen widget push. The provider lives in the app module, so it
+        // is addressed by name; the framework clamps updatePeriodMillis to 30
+        // min, so while we run we nudge it ourselves (explicit broadcast).
+        private const val WIDGET_PROVIDER_CLASS = "com.cloudorz.openmonitor.widget.MonitorWidgetProvider"
+        private const val WIDGET_ACTION_REFRESH = "com.cloudorz.openmonitor.WIDGET_REFRESH"
+        private const val WIDGET_UPDATE_INTERVAL_MS = 10_000L
 
         private const val PREFS_NAME = "monitor_settings"
         private const val KEY_ENABLED_MONITORS = "enabled_monitors"
@@ -673,6 +683,21 @@ class FloatMonitorService : LifecycleService() {
         promoteToForeground()
 
         when (intent?.action) {
+            null -> {
+                // START_STICKY recreation after the process was killed: restore
+                // from persisted state, otherwise we'd sit in the foreground with
+                // a notification and no overlays (which also hides the death from
+                // the daemon watchdog, since the process is alive again).
+                val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                val saved = prefs.getStringSet(KEY_ENABLED_MONITORS, emptySet()).orEmpty()
+                if (prefs.getBoolean(KEY_SERVICE_ACTIVE, false) && saved.isNotEmpty() &&
+                    Settings.canDrawOverlays(this)
+                ) {
+                    startFloatService(fromStickyRestart = true)
+                } else {
+                    stopWithoutClearingState()
+                }
+            }
             ACTION_START -> startFloatService()
             ACTION_STOP -> stopFloatService()
             ACTION_ADD_MONITOR -> {
@@ -727,7 +752,7 @@ class FloatMonitorService : LifecycleService() {
         ensureNotificationJob()
     }
 
-    private fun startFloatService() {
+    private fun startFloatService(fromStickyRestart: Boolean = false) {
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         miniShowCpuFreq.value = prefs.getBoolean(KEY_MINI_CPU_FREQ, false)
         miniShowGpuFreq.value = prefs.getBoolean(KEY_MINI_GPU_FREQ, false)
@@ -758,7 +783,25 @@ class FloatMonitorService : LifecycleService() {
             // daemon is already up it just connects and returns.
             monitorLauncher.ensureRunning()
             restoreMonitors()
+            // A sticky restart that brought back no window must not linger as a
+            // foreground zombie. Only on this path: an explicit ACTION_START is
+            // usually followed by ADD_MONITOR / SHOW_PANEL, which we'd race.
+            if (fromStickyRestart &&
+                floatWindowManager.getActiveWindowIds().none { !it.startsWith("_") }
+            ) {
+                stopWithoutClearingState()
+            }
         }
+    }
+
+    /** Tears down the foreground service but keeps KEY_SERVICE_ACTIVE and
+     *  KEY_ENABLED_MONITORS, so a later ACTION_START / boot can still restore. */
+    private fun stopWithoutClearingState() {
+        restoreJob?.cancel()
+        notificationJob?.cancel()
+        notificationJob = null
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     private fun getShowPanelPendingIntent(): PendingIntent {
@@ -792,6 +835,7 @@ class FloatMonitorService : LifecycleService() {
         if (notificationJob?.isActive == true) return
         notificationJob = lifecycleScope.launch {
             var lastShown: Pair<String, String>? = null
+            var lastWidgetPush = 0L
             while (isActive) {
                 try {
                     val content = buildLiveNotificationContent()
@@ -802,8 +846,25 @@ class FloatMonitorService : LifecycleService() {
                 } catch (e: Exception) {
                     Log.w(TAG, "notification refresh failed", e)
                 }
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastWidgetPush >= WIDGET_UPDATE_INTERVAL_MS) {
+                    lastWidgetPush = now
+                    pushWidgetRefresh()
+                }
                 delay(NOTIF_UPDATE_INTERVAL_MS)
             }
+        }
+    }
+
+    /** Asks the home-screen widget (if any is placed) to re-read the daemon snapshot. */
+    private fun pushWidgetRefresh() {
+        try {
+            val component = ComponentName(packageName, WIDGET_PROVIDER_CLASS)
+            val ids = AppWidgetManager.getInstance(this).getAppWidgetIds(component)
+            if (ids.isEmpty()) return
+            sendBroadcast(Intent(WIDGET_ACTION_REFRESH).setComponent(component))
+        } catch (e: Exception) {
+            Log.d(TAG, "widget refresh push failed", e)
         }
     }
 

@@ -70,27 +70,33 @@ const GSMTAP_HDR_LEN: usize = (GSMTAP_HDR_WORDS as usize) * 4;
 
 // GSMTAP payload types we emit. Values match `osmocom/gsmtap.h`.
 const GSMTAP_TYPE_UM: u8 = 0x01;
+/// Wireshark hands `GSMTAP_TYPE_ABIS` payloads straight to the `gsm_a_dtap`
+/// dissector, which is what CS DTAP (CC) and SMS CP-layer PDUs need.
+const GSMTAP_TYPE_ABIS: u8 = 0x02;
 const GSMTAP_TYPE_LTE_RRC: u8 = 0x0d;
 const GSMTAP_TYPE_LTE_NAS: u8 = 0x12;
-const GSMTAP_TYPE_NR_RRC: u8 = 0x14;
+// NOTE: GSMTAP v2 has no NR RRC / 5G NAS payload type (0x14 is GSM_RLP).
+// NR RRC and 5GMM/5GSM frames are written through the raw fallback.
 
-// GSMTAP LTE_RRC sub-types — Wireshark's `lte-rrc.h` PDU type enum.
-const GSMTAP_LTE_RRC_BCCH_BCH: u8 = 0;
-const GSMTAP_LTE_RRC_BCCH_DL_SCH: u8 = 1;
-const GSMTAP_LTE_RRC_DL_CCCH: u8 = 2;
-const GSMTAP_LTE_RRC_DL_DCCH: u8 = 3;
-const GSMTAP_LTE_RRC_PCCH: u8 = 4;
-const GSMTAP_LTE_RRC_UL_CCCH: u8 = 5;
-const GSMTAP_LTE_RRC_UL_DCCH: u8 = 6;
+// GSMTAP LTE_RRC sub-types — `enum gsmtap_lte_rrc_types` in gsmtap.h, the
+// order Wireshark's packet-gsmtap uses to pick the LTE-RRC PDU decoder.
+const GSMTAP_LTE_RRC_DL_CCCH: u8 = 0;
+const GSMTAP_LTE_RRC_DL_DCCH: u8 = 1;
+const GSMTAP_LTE_RRC_UL_CCCH: u8 = 2;
+const GSMTAP_LTE_RRC_UL_DCCH: u8 = 3;
+const GSMTAP_LTE_RRC_BCCH_BCH: u8 = 4;
+const GSMTAP_LTE_RRC_BCCH_DL_SCH: u8 = 5;
+const GSMTAP_LTE_RRC_PCCH: u8 = 6;
+const GSMTAP_LTE_RRC_MCCH: u8 = 7;
 
-// GSMTAP NR_RRC sub-types — same enum order Wireshark expects.
-const GSMTAP_NR_RRC_BCCH_BCH: u8 = 0;
-const GSMTAP_NR_RRC_BCCH_DL_SCH: u8 = 1;
-const GSMTAP_NR_RRC_DL_CCCH: u8 = 2;
-const GSMTAP_NR_RRC_DL_DCCH: u8 = 3;
-const GSMTAP_NR_RRC_PCCH: u8 = 4;
-const GSMTAP_NR_RRC_UL_CCCH: u8 = 5;
-const GSMTAP_NR_RRC_UL_DCCH: u8 = 6;
+// GSMTAP LTE_NAS sub-types. Wireshark only knows plain (0) and
+// security-protected (1); every frame we write is plain.
+const GSMTAP_LTE_NAS_PLAIN: u8 = 0;
+
+/// GSMTAP v2 `arfcn` is a 14-bit field; bits 14/15 are the UPLINK / PCS
+/// flags and must never be set by the channel number itself.
+const GSMTAP_ARFCN_MASK: u16 = 0x3FFF;
+const GSMTAP_ARFCN_F_UPLINK: u16 = 0x4000;
 
 /// Classic-PCAP global header size; exposed for tests.
 pub const PCAP_GLOBAL_HEADER_LEN: usize = 24;
@@ -292,30 +298,20 @@ impl GsmtapMeta {
     }
 }
 
-fn lte_rrc_subtype(channel: &str) -> (u8, bool) {
-    match channel {
+/// Returns `None` for channels without a GSMTAP LTE_RRC sub-type so the
+/// caller can fall back to a raw frame instead of mis-labelling the PDU.
+fn lte_rrc_subtype(channel: &str) -> Option<(u8, bool)> {
+    Some(match channel {
         "BCCH_BCH" => (GSMTAP_LTE_RRC_BCCH_BCH, false),
         "BCCH_DL_SCH" => (GSMTAP_LTE_RRC_BCCH_DL_SCH, false),
         "DL_CCCH" => (GSMTAP_LTE_RRC_DL_CCCH, false),
         "DL_DCCH" => (GSMTAP_LTE_RRC_DL_DCCH, false),
         "PCCH" => (GSMTAP_LTE_RRC_PCCH, false),
+        "MCCH" => (GSMTAP_LTE_RRC_MCCH, false),
         "UL_CCCH" => (GSMTAP_LTE_RRC_UL_CCCH, true),
         "UL_DCCH" => (GSMTAP_LTE_RRC_UL_DCCH, true),
-        _ => (GSMTAP_LTE_RRC_DL_DCCH, false),
-    }
-}
-
-fn nr_rrc_subtype(channel: &str) -> (u8, bool) {
-    match channel {
-        "BCCH_BCH" => (GSMTAP_NR_RRC_BCCH_BCH, false),
-        "BCCH_DL_SCH" => (GSMTAP_NR_RRC_BCCH_DL_SCH, false),
-        "DL_CCCH" => (GSMTAP_NR_RRC_DL_CCCH, false),
-        "DL_DCCH" => (GSMTAP_NR_RRC_DL_DCCH, false),
-        "PCCH" => (GSMTAP_NR_RRC_PCCH, false),
-        "UL_CCCH" | "UL_CCCH1" => (GSMTAP_NR_RRC_UL_CCCH, true),
-        "UL_DCCH" => (GSMTAP_NR_RRC_UL_DCCH, true),
-        _ => (GSMTAP_NR_RRC_DL_DCCH, false),
-    }
+        _ => return None,
+    })
 }
 
 fn is_uplink(dir: &Direction) -> bool {
@@ -328,112 +324,69 @@ fn is_uplink(dir: &Direction) -> bool {
 fn classify(record: &DiagLogRecord) -> (GsmtapMeta, Vec<u8>) {
     match &record.decoded {
         Some(Decoded::LteRrcOta { channel, earfcn, sfn, pdu_hex, .. }) => {
-            let (sub_type, uplink) = lte_rrc_subtype(channel);
+            let Some((sub_type, uplink)) = lte_rrc_subtype(channel) else {
+                // Unknown channel: don't hand the PDU to the wrong ASN.1
+                // decoder, keep it as an undecoded raw frame.
+                return (GsmtapMeta::raw_fallback(), parse_pdu_hex(pdu_hex));
+            };
             (
                 GsmtapMeta {
                     payload_type: GSMTAP_TYPE_LTE_RRC,
                     sub_type,
                     uplink,
-                    // GSMTAP `arfcn_low` is u16 (14-bit field + 2 PCS/uplink
-                    // flags) so we have to narrow. LTE earfcn maxes out at
-                    // ~70646 across all bands, which already exceeds u16 —
-                    // for now we accept the truncation; CBRS / SDL bands
-                    // would need a wider GSMTAP encoding (v3).
-                    arfcn_low: (*earfcn) as u16,
+                    // GSMTAP v2 `arfcn` is a 14-bit field + PCS/uplink flags.
+                    // EARFCNs ≥ 16384 (TDD B38/B40/B41, …) can't be stored,
+                    // so the value is truncated to the low 14 bits — a hint
+                    // only, but it can never flip the uplink/PCS flags.
+                    arfcn_low: (*earfcn & GSMTAP_ARFCN_MASK as u32) as u16,
                     frame_nr: *sfn,
                 },
                 parse_pdu_hex(pdu_hex),
             )
         }
-        Some(Decoded::Nr5gRrcOta { channel, nr_arfcn, sfn, pdu_hex, .. }) => {
-            let (sub_type, uplink) = nr_rrc_subtype(channel);
-            (
-                GsmtapMeta {
-                    payload_type: GSMTAP_TYPE_NR_RRC,
-                    sub_type,
-                    uplink,
-                    // NR ARFCNs exceed u16 — we keep the low bits in the
-                    // GSMTAP arfcn field for dissector hints and rely on
-                    // Wireshark's NR-RRC dissector to ignore it.
-                    arfcn_low: (*nr_arfcn & 0x7FFF) as u16,
-                    frame_nr: *sfn,
-                },
-                parse_pdu_hex(pdu_hex),
-            )
+        // GSMTAP v2 has no NR RRC payload type (0x14 is GSM_RLP), so the
+        // PDU is written as an undecoded raw frame rather than mis-dissected.
+        Some(Decoded::Nr5gRrcOta { pdu_hex, .. }) => {
+            (GsmtapMeta::raw_fallback(), parse_pdu_hex(pdu_hex))
         }
         Some(Decoded::LteEmmPlain { direction, ie_bytes_hex, msg_type, .. }) => {
             (
-                GsmtapMeta {
-                    payload_type: GSMTAP_TYPE_LTE_NAS,
-                    sub_type: 0,
-                    uplink: is_uplink(direction),
-                    arfcn_low: 0,
-                    frame_nr: 0,
-                },
-                prefix_msg_type(*msg_type, ie_bytes_hex),
+                lte_nas_plain_meta(direction),
+                nas_pdu(&[0x07, *msg_type], ie_bytes_hex),
             )
         }
-        Some(Decoded::LteEsmPlain { direction, ie_bytes_hex, msg_type, .. }) => {
+        Some(Decoded::LteEsmPlain { direction, pti, ie_bytes_hex, msg_type, .. }) => {
+            // ESM header: EBI(4 bits, not kept in the record → 0) | PD=2,
+            // PTI, msg_type (TS 24.301 §8.3).
             (
-                GsmtapMeta {
-                    payload_type: GSMTAP_TYPE_LTE_NAS,
-                    sub_type: 1,
-                    uplink: is_uplink(direction),
-                    arfcn_low: 0,
-                    frame_nr: 0,
-                },
-                prefix_msg_type(*msg_type, ie_bytes_hex),
+                lte_nas_plain_meta(direction),
+                nas_pdu(&[0x02, *pti, *msg_type], ie_bytes_hex),
             )
         }
-        Some(Decoded::Nr5gmmPlain { direction, ie_bytes_hex, msg_type, .. }) => {
-            (
-                GsmtapMeta {
-                    payload_type: GSMTAP_TYPE_LTE_NAS,
-                    sub_type: 2,
-                    uplink: is_uplink(direction),
-                    arfcn_low: 0,
-                    frame_nr: 0,
-                },
-                prefix_msg_type(*msg_type, ie_bytes_hex),
-            )
+        // 5GMM / 5GSM can't be carried as GSMTAP v2 LTE_NAS (Wireshark only
+        // knows EPS NAS there). Rebuild the plain PDU (TS 24.501 §8.2 / §8.3)
+        // and write it as a raw frame so the bytes are at least correct.
+        Some(Decoded::Nr5gmmPlain { ie_bytes_hex, msg_type, .. }) => {
+            (GsmtapMeta::raw_fallback(), nas_pdu(&[0x7E, 0x00, *msg_type], ie_bytes_hex))
         }
-        Some(Decoded::Nr5gsmPlain { direction, ie_bytes_hex, msg_type, .. }) => {
+        Some(Decoded::Nr5gsmPlain { pdu_session_id, pti, ie_bytes_hex, msg_type, .. }) => {
             (
-                GsmtapMeta {
-                    payload_type: GSMTAP_TYPE_LTE_NAS,
-                    sub_type: 3,
-                    uplink: is_uplink(direction),
-                    arfcn_low: 0,
-                    frame_nr: 0,
-                },
-                prefix_msg_type(*msg_type, ie_bytes_hex),
+                GsmtapMeta::raw_fallback(),
+                nas_pdu(&[0x2E, *pdu_session_id, *pti, *msg_type], ie_bytes_hex),
             )
         }
         Some(Decoded::ImsSip { text, .. }) => {
             (GsmtapMeta::raw_fallback(), text.as_bytes().to_vec())
         }
+        // SMS CP-layer and CC are GSM A-interface DTAP (TS 24.011 / 24.008),
+        // not EPS NAS — GSMTAP_TYPE_ABIS routes them to `gsm_a_dtap`.
         Some(Decoded::Sms { direction, pdu_hex, .. }) => {
-            (
-                GsmtapMeta {
-                    payload_type: GSMTAP_TYPE_LTE_NAS,
-                    sub_type: 0,
-                    uplink: is_uplink(direction),
-                    arfcn_low: 0,
-                    frame_nr: 0,
-                },
-                parse_pdu_hex(pdu_hex),
-            )
+            (dtap_meta(direction), parse_pdu_hex(pdu_hex))
         }
-        Some(Decoded::DtapCc { direction, ie_bytes_hex, msg_type, .. }) => {
+        Some(Decoded::DtapCc { direction, ie_bytes_hex, msg_type, tio, .. }) => {
             (
-                GsmtapMeta {
-                    payload_type: GSMTAP_TYPE_LTE_NAS,
-                    sub_type: 4,
-                    uplink: is_uplink(direction),
-                    arfcn_low: 0,
-                    frame_nr: 0,
-                },
-                prefix_msg_type(*msg_type, ie_bytes_hex),
+                dtap_meta(direction),
+                nas_pdu(&[((*tio & 0x0F) << 4) | 0x03, *msg_type], ie_bytes_hex),
             )
         }
         Some(Decoded::Raw { .. }) | None => {
@@ -442,19 +395,32 @@ fn classify(record: &DiagLogRecord) -> (GsmtapMeta, Vec<u8>) {
     }
 }
 
-/// NAS handlers expose `ie_bytes_hex` (the body after the protocol
-/// discriminator + msg_type), but Wireshark expects the cleartext NAS PDU
-/// starting at the security_header / extended_protocol_discriminator byte.
-/// We can't reconstruct the byte we discarded losslessly, so we prepend a
-/// minimal "plain-text NAS" header (sec_hdr=0, protocol=EMM) plus the raw
-/// msg_type so the dissector at least lines up on the type field.
-fn prefix_msg_type(msg_type: u8, ie_hex: &str) -> Vec<u8> {
-    let mut out = Vec::with_capacity(2 + ie_hex.len() / 2);
-    // Plain EMM/5GMM header byte — Wireshark accepts 0x07 / 0x7E here and
-    // dissects ESM/5GSM under the same prefix because the diag log code
-    // already disambiguates which sub-type we sent.
-    out.push(0x07);
-    out.push(msg_type);
+fn lte_nas_plain_meta(direction: &Direction) -> GsmtapMeta {
+    GsmtapMeta {
+        payload_type: GSMTAP_TYPE_LTE_NAS,
+        sub_type: GSMTAP_LTE_NAS_PLAIN,
+        uplink: is_uplink(direction),
+        arfcn_low: 0,
+        frame_nr: 0,
+    }
+}
+
+fn dtap_meta(direction: &Direction) -> GsmtapMeta {
+    GsmtapMeta {
+        payload_type: GSMTAP_TYPE_ABIS,
+        sub_type: 0,
+        uplink: is_uplink(direction),
+        arfcn_low: 0,
+        frame_nr: 0,
+    }
+}
+
+/// NAS handlers expose `ie_bytes_hex` (the body after the header and
+/// msg_type), but Wireshark expects the full plain NAS PDU. Rebuild it from
+/// the per-protocol `header` (which ends with the msg_type byte) + the IEs.
+fn nas_pdu(header: &[u8], ie_hex: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(header.len() + ie_hex.len() / 2);
+    out.extend_from_slice(header);
     out.extend_from_slice(&parse_pdu_hex(ie_hex));
     out
 }
@@ -466,11 +432,8 @@ fn build_gsmtap_frame(record: &DiagLogRecord) -> Vec<u8> {
     out.push(GSMTAP_HDR_WORDS);
     out.push(meta.payload_type);
     out.push(0);                            // ts_overhead
-    let arfcn = if meta.uplink {
-        meta.arfcn_low | 0x4000
-    } else {
-        meta.arfcn_low
-    };
+    let arfcn = meta.arfcn_low & GSMTAP_ARFCN_MASK;
+    let arfcn = if meta.uplink { arfcn | GSMTAP_ARFCN_F_UPLINK } else { arfcn };
     out.extend_from_slice(&arfcn.to_be_bytes());
     out.push(0);                            // signal_dbm
     out.push(0);                            // snr_db
@@ -729,7 +692,7 @@ mod tests {
     }
 
     #[test]
-    fn nr_rrc_record_emits_nr_type() {
+    fn nr_rrc_record_written_as_raw_frame() {
         let tmp = TempDir::new().unwrap();
         let path = tmp.path().join("nr.pcap");
         let rec = DiagLogRecord {
@@ -758,8 +721,115 @@ mod tests {
 
         let blob = fs::read(&path).unwrap();
         let frame = &blob[PCAP_GLOBAL_HEADER_LEN + PCAP_RECORD_HEADER_LEN + IP_UDP_HDR..];
-        assert_eq!(frame[2], GSMTAP_TYPE_NR_RRC);
-        assert_eq!(frame[12], GSMTAP_NR_RRC_DL_DCCH);
+        // GSMTAP v2 has no NR RRC type; 0x14 would be GSM_RLP.
+        assert_ne!(frame[2], 0x14);
+        assert_eq!(frame[2], GSMTAP_TYPE_UM);
         assert_eq!(&frame[GSMTAP_HDR_LEN..], &[0x1C, 0x8E, 0x7F]);
+    }
+
+    fn first_frame(rec: &DiagLogRecord) -> Vec<u8> {
+        build_gsmtap_frame(rec)
+    }
+
+    #[test]
+    fn lte_rrc_subtypes_match_gsmtap_h() {
+        // Literal values from osmocom gsmtap.h `enum gsmtap_lte_rrc_types`.
+        for (channel, expected) in [
+            ("DL_CCCH", 0u8),
+            ("DL_DCCH", 1),
+            ("UL_CCCH", 2),
+            ("UL_DCCH", 3),
+            ("BCCH_BCH", 4),
+            ("BCCH_DL_SCH", 5),
+            ("PCCH", 6),
+            ("MCCH", 7),
+        ] {
+            let frame = first_frame(&lte_rrc_record(channel, "00"));
+            assert_eq!(frame[2], GSMTAP_TYPE_LTE_RRC, "{channel}");
+            assert_eq!(frame[12], expected, "{channel}");
+        }
+    }
+
+    #[test]
+    fn lte_rrc_unknown_channel_is_raw_not_dl_dcch() {
+        let frame = first_frame(&lte_rrc_record("SC_MCCH", "AB"));
+        assert_eq!(frame[2], GSMTAP_TYPE_UM);
+        assert_eq!(&frame[GSMTAP_HDR_LEN..], &[0xAB]);
+    }
+
+    #[test]
+    fn high_earfcn_does_not_set_uplink_or_pcs_flags() {
+        let mut rec = lte_rrc_record("DL_DCCH", "00");
+        if let Some(Decoded::LteRrcOta { earfcn, .. }) = rec.decoded.as_mut() {
+            *earfcn = 40_000; // Band 41
+        }
+        let frame = first_frame(&rec);
+        let arfcn = u16::from_be_bytes([frame[4], frame[5]]);
+        assert_eq!(arfcn & 0xC000, 0, "DL frame must not carry flag bits");
+    }
+
+    fn nas_rec(decoded: Decoded) -> DiagLogRecord {
+        DiagLogRecord {
+            source: DiagSource::Fixture,
+            log_code: 0,
+            log_code_name: String::new(),
+            qclock_raw: 0,
+            received_at_ms: 0,
+            payload: vec![],
+            decoded: Some(decoded),
+        }
+    }
+
+    #[test]
+    fn lte_esm_rebuilt_with_esm_header_and_plain_subtype() {
+        let frame = first_frame(&nas_rec(Decoded::LteEsmPlain {
+            direction: Direction::Uplink,
+            pti: 0x05,
+            msg_type: 0xD0,
+            msg_name: "PDN connectivity request".into(),
+            ie_bytes_hex: "11 22".into(),
+            ies: vec![],
+        }));
+        assert_eq!(frame[2], GSMTAP_TYPE_LTE_NAS);
+        assert_eq!(frame[12], 0, "plain NAS must use sub_type 0");
+        assert_eq!(&frame[GSMTAP_HDR_LEN..], &[0x02, 0x05, 0xD0, 0x11, 0x22]);
+    }
+
+    #[test]
+    fn nr_nas_not_labelled_as_lte_nas() {
+        let frame = first_frame(&nas_rec(Decoded::Nr5gmmPlain {
+            direction: Direction::Uplink,
+            msg_type: 0x41,
+            msg_name: "Registration request".into(),
+            ie_bytes_hex: "AA".into(),
+            ies: vec![],
+        }));
+        assert_ne!(frame[2], GSMTAP_TYPE_LTE_NAS);
+        assert_eq!(&frame[GSMTAP_HDR_LEN..], &[0x7E, 0x00, 0x41, 0xAA]);
+
+        let frame = first_frame(&nas_rec(Decoded::Nr5gsmPlain {
+            direction: Direction::Downlink,
+            pdu_session_id: 1,
+            pti: 2,
+            msg_type: 0xC2,
+            msg_name: "PDU session establishment accept".into(),
+            ie_bytes_hex: "BB".into(),
+            ies: vec![],
+        }));
+        assert_ne!(frame[2], GSMTAP_TYPE_LTE_NAS);
+        assert_eq!(&frame[GSMTAP_HDR_LEN..], &[0x2E, 0x01, 0x02, 0xC2, 0xBB]);
+    }
+
+    #[test]
+    fn dtap_cc_written_as_abis_with_pd_header() {
+        let frame = first_frame(&nas_rec(Decoded::DtapCc {
+            direction: Direction::Downlink,
+            msg_type: 0x05,
+            msg_name: "Setup".into(),
+            tio: 0x8,
+            ie_bytes_hex: "04".into(),
+        }));
+        assert_eq!(frame[2], GSMTAP_TYPE_ABIS);
+        assert_eq!(&frame[GSMTAP_HDR_LEN..], &[0x83, 0x05, 0x04]);
     }
 }

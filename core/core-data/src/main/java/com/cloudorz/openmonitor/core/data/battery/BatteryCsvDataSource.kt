@@ -88,8 +88,13 @@ class BatteryCsvDataSource @Inject constructor(
          *    power/temperature consistent with the discharge drain shown beside
          *    them in the UI.
          *
-         * Duration is the **capped sum of real elapsed time between consecutive
-         * credited rows** (see [AggregateAccum]), replacing the old
+         * Duration is attributed **forward along the whole row stream**: each
+         * credited row owns the capped gap to the *next row of any app or
+         * state* (the last row gets one nominal [POLL_INTERVAL_MS] tick), and
+         * that time goes only to the row's own app. Measuring against the
+         * same app's previous row instead would, on A -> B -> A, credit A with
+         * the time B was in the foreground, so per-app times summed to more
+         * than the real screen-on time. This replaces the old
          * `recordCount * 5000ms` quantum that both over-counted standby and
          * ignored the timestamps it already had.
          */
@@ -98,13 +103,21 @@ class BatteryCsvDataSource @Inject constructor(
             toWatts: (Long) -> Double,
         ): List<AppUsageAggregate> {
             val groups = HashMap<AppKey, AggregateAccum>()
-            for (row in rows) {
+            for ((i, row) in rows.withIndex()) {
                 if (row.packageName.isEmpty()) continue
                 // Gate: only active (screen-on) discharge time counts as "usage".
                 if (!row.screenOn || row.isCharging) continue
+                // Capped gap to the next row of the full stream, so the interval
+                // ends at an app switch / screen-off / charge transition.
+                val next = rows.getOrNull(i + 1)
+                val dtMs = if (next == null) {
+                    POLL_INTERVAL_MS
+                } else {
+                    (next.timestampMs - row.timestampMs).coerceIn(0L, GAP_DURATION_CAP_MS)
+                }
                 val key = AppKey(row.packageName, row.userId)
                 val accum = groups.getOrPut(key) { AggregateAccum() }
-                accum.add(row, toWatts(row.rawPower))
+                accum.add(row, toWatts(row.rawPower), dtMs)
             }
             return groups.entries.map { (key, accum) ->
                 AppUsageAggregate(
@@ -293,7 +306,10 @@ class BatteryCsvDataSource @Inject constructor(
         // Prefer the most recent discharge row — most representative of
         // current device behaviour, and rules out stale files from before
         // the user's last config change.
-        val source = rows.asReversed().firstOrNull { !it.isCharging && it.rawPower != 0L }
+        // Screen-on rows first: a deep-idle sample's tiny |power| is more
+        // likely to land in the wrong magnitude bucket.
+        val source = rows.asReversed().firstOrNull { !it.isCharging && it.screenOn && it.rawPower != 0L }
+            ?: rows.asReversed().firstOrNull { !it.isCharging && it.rawPower != 0L }
             ?: return
         val inferred = BatteryCalibration.infer(source.rawPower) ?: return
         calibration.set(inferred, detected = true)
@@ -415,13 +431,12 @@ class BatteryCsvDataSource @Inject constructor(
         /** Sum of capped inter-row elapsed time — the app's active usage time. */
         var durationMs: Long = 0L
             private set
-        /** Timestamp of the previous credited row, or -1 before the first. */
-        private var lastCreditedMs: Long = -1L
 
         val avgPower: Double get() = if (recordCount == 0) 0.0 else sumPowerW / recordCount
         val avgTempC: Double get() = if (recordCount == 0) 0.0 else sumTempC / recordCount
 
-        fun add(row: CsvRow, powerW: Double) {
+        /** [dtMs] is the time this row is credited with (see [aggregateAppUsage]). */
+        fun add(row: CsvRow, powerW: Double, dtMs: Long) {
             recordCount += 1
             sumPowerW += powerW
             val t = row.tempTenthC / 10.0
@@ -429,15 +444,7 @@ class BatteryCsvDataSource @Inject constructor(
             if (t > maxTempC) maxTempC = t
             if (row.timestampMs < firstSeenMs) firstSeenMs = row.timestampMs
             if (row.timestampMs > lastSeenMs) lastSeenMs = row.timestampMs
-
-            // First credited row → one nominal tick; thereafter the real
-            // elapsed delta, capped so missing-sample gaps don't inflate.
-            durationMs += if (lastCreditedMs < 0L) {
-                POLL_INTERVAL_MS
-            } else {
-                (row.timestampMs - lastCreditedMs).coerceIn(0L, GAP_DURATION_CAP_MS)
-            }
-            lastCreditedMs = row.timestampMs
+            durationMs += dtMs
         }
     }
 }

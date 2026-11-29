@@ -3,7 +3,6 @@ package com.cloudorz.openmonitor.core.common
 import android.os.Process
 import com.cloudorz.openmonitor.core.common.logging.Log
 import java.io.File
-import java.util.concurrent.TimeUnit
 
 /**
  * Shizuku UserService implementation that runs in a separate process with
@@ -28,16 +27,11 @@ class ShellUserService : IShellService.Stub() {
      */
     override fun executeCommand(command: String): String {
         return try {
-            val process = Runtime.getRuntime().exec(arrayOf("sh", "-c", command))
-            val stdout = process.inputStream.bufferedReader().readText()
-            val stderr = process.errorStream.bufferedReader().readText()
-            val completed = process.waitFor(30, TimeUnit.SECONDS)
-            if (!completed) {
-                process.destroyForcibly()
+            val out = ProcessRunner.run(command, timeoutSeconds = 30)
+            if (out == null) {
                 "ERROR:timeout"
             } else {
-                val exitCode = process.exitValue()
-                "${exitCode}\nSTDOUT_START\n${stdout}\nSTDERR_START\n${stderr}"
+                "${out.exitCode}\nSTDOUT_START\n${out.stdout}\nSTDERR_START\n${out.stderr}"
             }
         } catch (e: Exception) {
             "ERROR:${e.message}"
@@ -51,13 +45,8 @@ class ShellUserService : IShellService.Stub() {
                 file.readText()
             } else {
                 // Fall back to cat for files needing elevated access
-                val process = Runtime.getRuntime().exec(arrayOf("sh", "-c", "cat '$path'"))
-                val output = process.inputStream.bufferedReader().readText()
-                val completed = process.waitFor(10, TimeUnit.SECONDS)
-                if (!completed) {
-                    process.destroyForcibly()
-                    null
-                } else if (process.exitValue() == 0) output else null
+                val out = ProcessRunner.run("cat '$path'", timeoutSeconds = 10)
+                if (out != null && out.exitCode == 0) out.stdout else null
             }
         } catch (e: Exception) {
             Log.d(TAG, "readFileContent failed: $path", e)

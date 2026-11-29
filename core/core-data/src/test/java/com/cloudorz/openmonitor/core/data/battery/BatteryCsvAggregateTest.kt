@@ -70,7 +70,7 @@ class BatteryCsvAggregateTest {
         val rows = listOf(row(0), row(5_000), row(10_000))
         val result = BatteryCsvDataSource.aggregateAppUsage(rows, rawWatts)
         assertEquals(1, result.size)
-        // first tick 5000 + delta 5000 + delta 5000
+        // delta 5000 + delta 5000 + nominal last tick 5000
         assertEquals(15_000L, result[0].durationMs)
     }
 
@@ -82,7 +82,7 @@ class BatteryCsvAggregateTest {
             row(1_000_000), // ~16.5 min gap (doze / daemon restart) → capped
         )
         val result = BatteryCsvDataSource.aggregateAppUsage(rows, rawWatts)
-        // 5000 (first) + 5000 + 15000 (GAP_DURATION_CAP_MS) = 25000
+        // 5000 + 15000 (GAP_DURATION_CAP_MS) + 5000 (last tick) = 25000
         assertEquals(25_000L, result[0].durationMs)
     }
 
@@ -96,8 +96,27 @@ class BatteryCsvAggregateTest {
         )
         val result = BatteryCsvDataSource.aggregateAppUsage(rows, rawWatts)
         assertEquals(1, result.size)
-        // usable rows at t=0 and t=15000: 5000 (first) + min(15000, cap)=15000
-        assertEquals(20_000L, result[0].durationMs)
+        // t=0 owns only the 5000 up to the next (standby) row; t=15000 is the
+        // last row and gets the nominal 5000 tick.
+        assertEquals(10_000L, result[0].durationMs)
+    }
+
+    @Test
+    fun `switching apps does not credit one app with another's foreground time`() {
+        val rows = listOf(
+            row(0, pkg = "com.a"),
+            row(5_000, pkg = "com.a"),
+            row(10_000, pkg = "com.b"),
+            row(15_000, pkg = "com.a"),
+            row(20_000, pkg = "com.b"),
+            row(25_000, pkg = "com.a"),
+        )
+        val result = BatteryCsvDataSource.aggregateAppUsage(rows, rawWatts)
+            .associate { it.packageName to it.durationMs }
+        assertEquals(20_000L, result["com.a"]) // 5000 x 3 + last tick 5000
+        assertEquals(10_000L, result["com.b"])
+        // Per-app sum == elapsed window (25000) + one nominal last tick.
+        assertEquals(30_000L, result.values.sum())
     }
 
     @Test
@@ -129,10 +148,10 @@ class BatteryCsvAggregateTest {
     @Test
     fun `results are sorted by duration descending`() {
         val rows = listOf(
-            row(0, pkg = "com.a"),                       // 1 usable row → 5000
+            row(0, pkg = "com.a"),                       // next row at same ts → 0
             row(0, pkg = "com.b"),
             row(5_000, pkg = "com.b"),
-            row(10_000, pkg = "com.b"),                  // 3 usable rows → 15000
+            row(10_000, pkg = "com.b"),                  // 5000 + 5000 + 5000 → 15000
         )
         val result = BatteryCsvDataSource.aggregateAppUsage(rows, rawWatts)
         assertEquals(listOf("com.b", "com.a"), result.map { it.packageName })

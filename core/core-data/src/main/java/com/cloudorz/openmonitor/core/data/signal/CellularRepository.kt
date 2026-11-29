@@ -13,7 +13,13 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Process
 import android.os.StatFs
+import android.telephony.CellIdentityNr
 import android.telephony.CellInfo
+import android.telephony.CellInfoGsm
+import android.telephony.CellInfoLte
+import android.telephony.CellInfoNr
+import android.telephony.CellInfoTdscdma
+import android.telephony.CellInfoWcdma
 import android.telephony.PhoneStateListener
 import android.telephony.ServiceState
 import android.telephony.SignalStrength
@@ -100,7 +106,8 @@ class CellularRepository @Inject constructor(
      */
     private val fallbackSubId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID
 
-    @Volatile private var lastAugmentation: TelephonyAugmentation? = null
+    /** dumpsys augmentation per phone id (== SIM slot index). */
+    @Volatile private var lastAugmentations: Map<Int, TelephonyAugmentation>? = null
     @Volatile private var lastBaseband: BasebandAugmentation? = null
     @Volatile private var capabilityCache: SourceCapability? = null
     @Volatile private var capabilityKey: PrivilegeMode? = null
@@ -143,7 +150,7 @@ class CellularRepository @Inject constructor(
                 // Mode change drops cached augmentations so the next tick
                 // re-fetches under the new privilege tier; capability is
                 // recomputed lazily inside emitSnapshot().
-                lastAugmentation = null
+                lastAugmentations = null
                 lastBaseband = null
                 augmentTickCounter = 0
                 refreshAugmentationsNow()
@@ -194,12 +201,12 @@ class CellularRepository @Inject constructor(
     private suspend fun refreshAugmentationsTick() {
         val mode = permissionManager.currentMode.value
         if (mode == PrivilegeMode.BASIC) {
-            lastAugmentation = null
+            lastAugmentations = null
             lastBaseband = null
             return
         }
         runCatching { dumpsysAugmenter.augment() }
-            .onSuccess { result -> if (result != null) lastAugmentation = result }
+            .onSuccess { result -> if (result != null) lastAugmentations = result }
             .onFailure { Log.d(TAG, "dumpsys augment failed", it) }
 
         if (lastBaseband == null || augmentTickCounter % BASEBAND_REFRESH_TICKS == 0) {
@@ -216,7 +223,7 @@ class CellularRepository @Inject constructor(
         val mode = permissionManager.currentMode.value
         if (mode == PrivilegeMode.BASIC) return
         runCatching { dumpsysAugmenter.augment() }
-            .onSuccess { result -> if (result != null) lastAugmentation = result }
+            .onSuccess { result -> if (result != null) lastAugmentations = result }
             .onFailure { Log.d(TAG, "dumpsys augment failed", it) }
         runCatching { getpropAugmenter.augment() }
             .onSuccess { result -> if (result != null) lastBaseband = result }
@@ -297,7 +304,7 @@ class CellularRepository @Inject constructor(
                 tm.registerTelephonyCallback(callbackExecutor, callback)
                 state.callback = callback
             } else {
-                val listener = SubPhoneStateListener(state, tm.looperOrMain())
+                val listener = SubPhoneStateListener(state)
                 @Suppress("DEPRECATION")
                 tm.listen(
                     listener,
@@ -332,14 +339,24 @@ class CellularRepository @Inject constructor(
         }
     }
 
-    private fun TelephonyManager.looperOrMain() = handlerThread.looper
-
     private fun refreshActiveCellInfo() {
         val subStates = synchronizedSnapshotOfStates()
+        val now = System.currentTimeMillis()
+        // Per-sub data (onCellInfoChanged / requestCellInfoUpdate) counts as
+        // fresh for a few pulses; past that we fall back to getAllCellInfo().
+        val staleMs = (refreshIntervalProvider.intervalMs.value * PER_SUB_STALE_PULSES)
+            .coerceAtLeast(PER_SUB_STALE_MIN_MS)
+        val multiSub = subStates.size > 1
         for (state in subStates) {
-            // Seed with the cached value first — getAllCellInfo() never blocks,
-            // so the snapshot we're about to emit always has *something*.
-            state.cellInfoCache = telephonyService.getAllCellInfo(state.subId)
+            // Seed so the snapshot we're about to emit always has *something*.
+            // getAllCellInfo() is NOT subscription-scoped (it concatenates
+            // every modem's cells even on a createForSubscriptionId manager),
+            // so it must never overwrite fresh per-sub data, and on multi-SIM
+            // it is filtered down to this sub's registered cells.
+            if (now - state.perSubCellInfoAtMs > staleMs) {
+                val all = telephonyService.getAllCellInfo(state.subId)
+                state.cellInfoCache = if (multiSub) filterToSub(all, state.subId) else all
+            }
 
             // On API 29+, getAllCellInfo() returns *only* the cached value —
             // it does NOT trigger a new modem measurement. That's why the
@@ -347,8 +364,7 @@ class CellularRepository @Inject constructor(
             // because TelephonyCallback.onCellInfoChanged is only fired by
             // the system when *it* decides to push, and many OEMs throttle
             // that aggressively. Fire requestCellInfoUpdate() async to force
-            // a fresh measurement; the result writes back to cellInfoCache
-            // and the next pulse picks it up.
+            // a fresh, per-sub measurement and publish it as soon as it lands.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 scope.launch {
                     runCatching {
@@ -358,12 +374,41 @@ class CellularRepository @Inject constructor(
                             telephonyService.requestCellInfoUpdate(state.subId).firstOrNull()
                         }
                         if (!fresh.isNullOrEmpty()) {
-                            state.cellInfoCache = fresh
+                            state.setPerSubCellInfo(fresh)
+                            emitSnapshot()
                         }
                     }.onFailure { Log.w(TAG, "requestCellInfoUpdate failed for subId=${state.subId}", it) }
                 }
             }
         }
+    }
+
+    /**
+     * Narrow the modem-wide getAllCellInfo() list to cells that belong to
+     * [subId]: registered cells whose PLMN matches the sub's registered
+     * network. Neighbours are dropped — there's no way to tell which modem
+     * measured them. A serving cell with no neighbours beats leaking the
+     * other SIM's cells into this slot.
+     */
+    private fun filterToSub(all: List<CellInfo>, subId: Int): List<CellInfo> {
+        val plmn = telephonyService.getNetworkOperator(subId) ?: return emptyList()
+        return all.filter { it.isRegistered && it.plmnOrNull() == plmn }
+    }
+
+    private fun CellInfo.plmnOrNull(): String? {
+        // CellInfo.getCellIdentity() is API 30 and the base-class MCC/MNC
+        // getters are hidden; go through the concrete identity types.
+        val (mcc, mnc) = when (this) {
+            is CellInfoLte -> cellIdentity.let { it.mccString to it.mncString }
+            is CellInfoGsm -> cellIdentity.let { it.mccString to it.mncString }
+            is CellInfoWcdma -> cellIdentity.let { it.mccString to it.mncString }
+            is CellInfoTdscdma -> cellIdentity.let { it.mccString to it.mncString }
+            is CellInfoNr -> (cellIdentity as? CellIdentityNr)
+                ?.let { it.mccString to it.mncString } ?: return null
+            else -> return null
+        }
+        if (mcc == null || mnc == null) return null
+        return mcc + mnc
     }
 
     private fun synchronizedSnapshotOfStates(): List<SubState> {
@@ -386,11 +431,16 @@ class CellularRepository @Inject constructor(
         val defaultDataSubId = subscriptionService.getDefaultDataSubId()
         val defaultVoiceSubId = subscriptionService.getDefaultVoiceSubId()
 
-        val slots = states
-            .sortedBy { it.simSlotIndex }
-            .map { buildSlot(it, defaultDataSubId, defaultVoiceSubId) }
+        val sortedStates = states.sortedBy { it.simSlotIndex }
+        val slots = sortedStates.map { buildSlot(it, defaultDataSubId, defaultVoiceSubId) }
 
         val activeIndex = slots.indexOfFirst { it.isDataSlot == 1 }.takeIf { it >= 0 } ?: 0
+        // dumpsys prints one block per phone; show the active slot's block.
+        // No fallback to another phone's block — that would mislabel CA/NR.
+        val augmentation = lastAugmentations?.let { byPhone ->
+            sortedStates.getOrNull(activeIndex)?.let { byPhone[it.simSlotIndex] }
+                ?: byPhone.values.singleOrNull()
+        }
         val mode = permissionManager.currentMode.value
 
         val device = if (refreshDevice || cachedDeviceInfo == null) {
@@ -404,7 +454,7 @@ class CellularRepository @Inject constructor(
             slots = slots,
             activeSlotIndex = activeIndex,
             device = device,
-            augmentation = lastAugmentation,
+            augmentation = augmentation,
             baseband = lastBaseband,
             accessMode = mode,
             capability = computeCapability(mode),
@@ -774,11 +824,23 @@ class CellularRepository @Inject constructor(
         var subscriptionInfo: SubscriptionInfo?,
     ) {
         @Volatile var cellInfoCache: List<CellInfo>? = null
+        /** Wall time of the last subscription-scoped cell-info write; 0 = never. */
+        @Volatile var perSubCellInfoAtMs: Long = 0L
         @Volatile var serviceState: ServiceState? = null
         @Volatile var signalStrength: SignalStrength? = null
 
         var callback: TelephonyCallback? = null
         var legacyListener: PhoneStateListener? = null
+
+        /**
+         * Record cell info from a subscription-scoped source. An empty/null
+         * push doesn't count as fresh, so the next pulse may still seed from
+         * getAllCellInfo() instead of showing nothing for the stale window.
+         */
+        fun setPerSubCellInfo(cells: List<CellInfo>?) {
+            cellInfoCache = cells
+            perSubCellInfoAtMs = if (cells.isNullOrEmpty()) 0L else System.currentTimeMillis()
+        }
     }
 
     @RequiresApi(Build.VERSION_CODES.S)
@@ -789,7 +851,7 @@ class CellularRepository @Inject constructor(
         TelephonyCallback.SignalStrengthsListener {
 
         override fun onCellInfoChanged(cellInfo: MutableList<CellInfo>) {
-            state.cellInfoCache = cellInfo.toList()
+            state.setPerSubCellInfo(cellInfo.toList())
             emitSnapshot()
         }
 
@@ -806,13 +868,15 @@ class CellularRepository @Inject constructor(
 
     // PhoneStateListener is deprecated (API 31+) but kept as the pre-S fallback;
     // its overridden callbacks are deprecated by inheritance (OVERRIDE_DEPRECATION).
+    // Uses the Executor constructor (public since API 29 = minSdk): the no-arg
+    // one binds to Looper.myLooper(), which is null on the Dispatchers.Default
+    // thread that attaches listeners, so construction would throw.
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     private inner class SubPhoneStateListener(
         val state: SubState,
-        @Suppress("UNUSED_PARAMETER") looper: android.os.Looper,
-    ) : PhoneStateListener() {
+    ) : PhoneStateListener(callbackExecutor) {
         override fun onCellInfoChanged(cellInfo: MutableList<CellInfo>?) {
-            state.cellInfoCache = cellInfo?.toList()
+            state.setPerSubCellInfo(cellInfo?.toList())
             emitSnapshot()
         }
 
@@ -831,6 +895,8 @@ class CellularRepository @Inject constructor(
         private const val TAG = "OM-CellularRepository"
         private const val POLL_INTERVAL_MS = 1000L
         private const val BASEBAND_REFRESH_TICKS = 5
+        private const val PER_SUB_STALE_PULSES = 3L
+        private const val PER_SUB_STALE_MIN_MS = 3_000L
 
         /**
          * Pure function that maps [mode] x [sdk] to the field-availability

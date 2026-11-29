@@ -38,6 +38,10 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_millis(2000);
 /// milliseconds when the modem is alive.
 const LOOKUP_TIMEOUT: Duration = Duration::from_millis(500);
 
+/// Per-subscriber indication queue bound; a stalled IPC client drops
+/// indications instead of growing daemon memory without limit.
+const INDICATION_QUEUE_CAPACITY: usize = 1024;
+
 /// DIAG session error kinds.
 #[derive(Debug)]
 pub enum DiagError {
@@ -112,7 +116,7 @@ pub struct DiagSession {
     /// indications. Reader thread broadcasts each parsed
     /// [`DiagIndication`] to all of them; senders that fail to send
     /// (because the receiver was dropped) are pruned via `retain`.
-    indication_subs: Arc<Mutex<Vec<mpsc::Sender<DiagIndication>>>>,
+    indication_subs: Arc<Mutex<Vec<mpsc::SyncSender<DiagIndication>>>>,
 }
 
 /// One indication fan-out event. The `payload` is the same JSON shape
@@ -168,7 +172,7 @@ impl DiagSession {
         if self.indication_reader.is_none() {
             self.start_indication_reader()?;
         }
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(INDICATION_QUEUE_CAPACITY);
         self.indication_subs.lock().unwrap().push(tx);
         Ok(rx)
     }
@@ -514,7 +518,7 @@ impl DiagSession {
 
 fn indication_reader_loop(
     sock: QrtrSocket,
-    subs: Arc<Mutex<Vec<mpsc::Sender<DiagIndication>>>>,
+    subs: Arc<Mutex<Vec<mpsc::SyncSender<DiagIndication>>>>,
 ) {
     log::info!("diag: indication reader thread started");
     let mut buf = [0u8; 4096];
@@ -532,7 +536,9 @@ fn indication_reader_loop(
                     );
                     let mut subs = subs.lock().unwrap();
                     let before = subs.len();
-                    subs.retain(|s| s.send(ind.clone()).is_ok());
+                    subs.retain(|s| {
+                        !matches!(s.try_send(ind.clone()), Err(mpsc::TrySendError::Disconnected(_)))
+                    });
                     total_pushed += subs.len() as u64;
                     if subs.len() != before {
                         log::info!("diag: pruned {} dead subs", before - subs.len());

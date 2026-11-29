@@ -597,12 +597,39 @@ class FloatWindowManager(private val context: Context) {
             performClick()
         }
 
+        // Set when a layout request was suppressed mid-gesture; replayed on UP/CANCEL.
+        private var pendingLayout = false
+
         override fun requestLayout() {
             // During drag/touch, suppress child-triggered layout requests
             // to prevent Compose recomposition from calling updateViewLayout
             // which conflicts with drag position updates.
-            if (isTouching) return
+            if (isTouching) {
+                pendingLayout = true
+                return
+            }
             super.requestLayout()
+        }
+
+        override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+            val handled = super.dispatchTouchEvent(ev)
+            // End-of-gesture reset lives here rather than in onTouchEvent: when a
+            // Compose child (button) consumes the gesture, our onTouchEvent never
+            // sees the UP, and isTouching would otherwise stay stuck at true.
+            val action = ev.actionMasked
+            if ((action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) && isTouching) {
+                handler.removeCallbacks(longPressRunnable)
+                isDragging = false
+                longPressTriggered = false
+                isTouching = false
+                onInteraction?.invoke(false)
+                // Flush any suppressed layout requests
+                if (pendingLayout) {
+                    pendingLayout = false
+                    super.requestLayout()
+                }
+            }
+            return handled
         }
 
         override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
@@ -719,12 +746,8 @@ class FloatWindowManager(private val context: Context) {
                             }
                         }
                     }
-                    isDragging = false
-                    longPressTriggered = false
-                    isTouching = false
-                    onInteraction?.invoke(false)
-                    // Flush any suppressed layout requests
-                    super.requestLayout()
+                    // isDragging/isTouching reset, onInteraction(false) and the
+                    // layout flush happen in dispatchTouchEvent after this returns.
                 }
             }
             return true

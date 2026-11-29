@@ -23,6 +23,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -76,40 +77,47 @@ class RealtimeDiagViewModel @Inject constructor(
      *  when the subscribe fails. */
     fun start() {
         if (pollJob?.isActive == true) return
+        // The daemon drops indication subscriptions with the connection, so
+        // re-run the whole session on every reconnect; collectLatest also
+        // cancels a session whose connection went away.
         pollJob = viewModelScope.launch {
-            // 1) status probe + one-shot DMS reads. The first call after
-            //    daemon spawn often races the lazy DiagSession init
-            //    (QRTR socket + NEW_LOOKUP take ~hundreds of ms) and can
-            //    time out at the IPC layer. Retry a few times with
-            //    short backoff so the UI doesn't lock onto "unavailable"
-            //    just because we won the race against `cargo run`.
-            var status = repo.status()
-            var attempt = 0
-            while (status == null && attempt < STATUS_RETRY_MAX) {
-                attempt += 1
-                delay(STATUS_RETRY_BACKOFF_MS)
-                status = repo.status()
-            }
-            _state.update { it.copy(status = status, statusError = status == null) }
-            if (status?.dmsAvailable == true) {
-                refreshDeviceInfo()
-            }
-            if (status?.nasAvailable != true) return@launch
+            repo.connected.collectLatest { up -> if (up) runSession() }
+        }
+    }
 
-            // 2) Initial NAS one-shot snapshot — indications only fire
-            //    on change, so we need a baseline before subscribing.
-            initialNasFetch()
+    private suspend fun runSession() {
+        // 1) status probe + one-shot DMS reads. The first call after
+        //    daemon spawn often races the lazy DiagSession init
+        //    (QRTR socket + NEW_LOOKUP take ~hundreds of ms) and can
+        //    time out at the IPC layer. Retry a few times with
+        //    short backoff so the UI doesn't lock onto "unavailable"
+        //    just because we won the race against `cargo run`.
+        var status = repo.status()
+        var attempt = 0
+        while (status == null && attempt < STATUS_RETRY_MAX) {
+            attempt += 1
+            delay(STATUS_RETRY_BACKOFF_MS)
+            status = repo.status()
+        }
+        _state.update { it.copy(status = status, statusError = status == null) }
+        if (status?.dmsAvailable == true) {
+            refreshDeviceInfo()
+        }
+        if (status?.nasAvailable != true) return
 
-            // 3) Try indication subscribe; fall back to polling on
-            //    failure (older modems / SoCs without all indicators).
-            val subscribed = repo.subscribe()
-            _state.update { it.copy(indicationsSubscribed = subscribed) }
+        // 2) Initial NAS one-shot snapshot — indications only fire
+        //    on change, so we need a baseline before subscribing.
+        initialNasFetch()
 
-            if (subscribed) {
-                runIndicationDriven()
-            } else {
-                runPollingFallback()
-            }
+        // 3) Try indication subscribe; fall back to polling on
+        //    failure (older modems / SoCs without all indicators).
+        val subscribed = repo.subscribe()
+        _state.update { it.copy(indicationsSubscribed = subscribed) }
+
+        if (subscribed) {
+            runIndicationDriven()
+        } else {
+            runPollingFallback()
         }
     }
 

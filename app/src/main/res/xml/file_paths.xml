@@ -6,4 +6,8 @@
     <external-cache-path
         name="shared_export"
         path="export" />
+    <!-- Verified update APK handed to the package installer (UpdateInstaller). -->
+    <cache-path
+        name="update_apk"
+        path="update/" />
 </paths>

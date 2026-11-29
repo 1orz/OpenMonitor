@@ -12,6 +12,7 @@ import com.cloudorz.openmonitor.core.model.fps.FpsThreadSample
 import com.cloudorz.openmonitor.core.model.fps.FpsWatchSession
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -98,7 +99,8 @@ class FpsRepository @Inject constructor(
                 batteryCurrentMa = batteryCurrentMa,
                 batteryTemp = batteryTemp,
                 powerW = powerW,
-                cpuCoreLoadsJson = cpuCoreLoads.joinToString(",") { "%.1f".format(it) },
+                // Locale.ROOT: a decimal comma would collide with the "," separator.
+                cpuCoreLoadsJson = cpuCoreLoads.joinToString(",") { String.format(Locale.ROOT, "%.1f", it) },
                 cpuCoreFreqsJson = cpuCoreFreqs.joinToString(","),
                 packageName = packageName,
                 ddrFreqMbps = ddrFreqMbps,

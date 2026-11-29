@@ -210,6 +210,10 @@
     <string name="update_dialog_minimize">Continue in background</string>
     <string name="update_dialog_ready_to_install">Ready to install (build %d)</string>
     <string name="update_dialog_failed_reason">Download failed: %s</string>
+    <string name="update_dialog_verifying">Verifying…</string>
+    <string name="update_dialog_verify_failed">Downloaded file failed verification and was deleted</string>
+    <string name="update_dialog_downgrade_notice">%1$s is older than the installed build (%2$s). Android can\'t install an older version over a newer one; switching requires uninstalling the app first, which deletes all of its data.</string>
+    <string name="update_dialog_open_release">Open release page</string>
     <string name="settings_language">Language</string>
     <string name="settings_language_system">Follow System</string>
     <string name="settings_version_format">Version %s</string>

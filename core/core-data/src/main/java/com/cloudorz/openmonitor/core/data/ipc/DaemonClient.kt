@@ -46,6 +46,7 @@ import java.io.IOException
 import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.nio.ByteBuffer
 import java.security.SecureRandom
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -149,6 +150,17 @@ class DaemonClient @Inject constructor(
     private var socket: Socket? = null
     private var dataIn: DataInputStream? = null
     private var dataOut: DataOutputStream? = null
+    /** Bumped on every connect / disconnect so a reader that outlives its
+     *  connection can tell it is stale and must not tear down a newer one. */
+    @Volatile private var connGen = 0L
+
+    // Desired daemon topic flags. The daemon keeps them per process in
+    // memory (all off at startup), so the full set is re-sent on every
+    // connect — see [setTopics] / [sendTopics].
+    private val topicsLock = Any()
+    private var wantThermalZones = false
+    private var wantProcTop = false
+    private var wantThreadsPid = 0
 
     private val json = Json { ignoreUnknownKeys = true; classDiscriminator = "type" }
     private val random = SecureRandom()
@@ -245,6 +257,9 @@ class DaemonClient @Inject constructor(
         val sock = Socket()
         try {
             sock.connect(InetSocketAddress(TCP_HOST, TCP_PORT), TCP_CONNECT_TIMEOUT_MS)
+            // Frames are small request/response JSON; don't let Nagle hold a
+            // frame back waiting for the daemon's delayed ACK.
+            sock.tcpNoDelay = true
         } catch (e: IOException) {
             Log.d(TAG, "tcp connect failed: ${e.message}")
             runCatching { sock.close() }
@@ -264,14 +279,34 @@ class DaemonClient @Inject constructor(
 
         // Drop the long handshake timeout now that we're streaming snapshots.
         sock.soTimeout = 0
-        socket = sock
-        dataIn = din
-        dataOut = dout
-        _connected.value = true
+        val gen = synchronized(this) {
+            connGen++
+            socket = sock
+            dataIn = din
+            dataOut = dout
+            connGen
+        }
 
-        sendCmd("""{"cmd":"subscribe","interval_ms":${refreshIntervalProvider.intervalMs.value}}""")
-        startReader()
+        try {
+            sendCmd("""{"cmd":"subscribe","interval_ms":${refreshIntervalProvider.intervalMs.value}}""")
+            // Replay topic flags: a fresh (restarted) daemon starts with all
+            // topics off, and setTopics() calls made while disconnected were
+            // never delivered.
+            sendTopics()
+        } catch (e: IOException) {
+            Log.w(TAG, "post-handshake write failed: ${e.message}")
+            disconnect()
+            return@withLock ConnectFailure.IoError
+        }
+        startReader(gen, din)
         startIntervalWatcher()
+        // Publish `connected` last, so collectors reacting to it (stream
+        // re-subscribes, topic holders) find the reader already running —
+        // and only if the reader hasn't already torn this connection down.
+        synchronized(this) {
+            if (gen != connGen) return@withLock ConnectFailure.IoError
+            _connected.value = true
+        }
         ConnectFailure.Ok
     }
 
@@ -826,6 +861,11 @@ class DaemonClient @Inject constructor(
      * nullable — `null` leaves the current flag untouched, so callers can
      * flip one topic without resetting the others. Fire-and-forget; the
      * daemon does not respond.
+     *
+     * The client remembers the desired flags and always sends the full set,
+     * read at write time: async sends that race each other converge on the
+     * latest state, and [connectDetailed] replays it on every new connection
+     * (the daemon's topic store does not survive a daemon restart).
      */
     fun setTopics(
         thermalZones: Boolean? = null,
@@ -833,16 +873,36 @@ class DaemonClient @Inject constructor(
         threadsPid: Int? = null,
     ) {
         if (thermalZones == null && procTop == null && threadsPid == null) return
-        val payload = buildJsonObject {
-            put("cmd", "set_topics")
-            if (thermalZones != null) put("thermal_zones", thermalZones)
-            if (procTop != null) put("proc_top", procTop)
-            if (threadsPid != null) put("threads_pid", threadsPid)
+        synchronized(topicsLock) {
+            if (thermalZones != null) wantThermalZones = thermalZones
+            if (procTop != null) wantProcTop = procTop
+            if (threadsPid != null) wantThreadsPid = threadsPid
         }
         // Must not block the calling thread — subscription start/stop is
         // often driven off Flow.onStart/onCompletion, which run on the
         // collector's dispatcher (typically Main for Compose).
-        sendCmdAsync(json.encodeToString(JsonObject.serializer(), payload), tag = "setTopics")
+        scope.launch {
+            try {
+                sendTopics()
+            } catch (e: Exception) {
+                Log.d(TAG, "setTopics failed (best-effort): $e")
+            }
+        }
+    }
+
+    /** Write the current desired topic flags. No-op while disconnected. */
+    @Synchronized
+    private fun sendTopics() {
+        val out = dataOut ?: return
+        val payload = synchronized(topicsLock) {
+            buildJsonObject {
+                put("cmd", "set_topics")
+                put("thermal_zones", wantThermalZones)
+                put("proc_top", wantProcTop)
+                put("threads_pid", wantThreadsPid)
+            }
+        }
+        writeFrame(out, json.encodeToString(JsonObject.serializer(), payload))
     }
 
     /**
@@ -873,11 +933,18 @@ class DaemonClient @Inject constructor(
             for ((k, v) in args) put(k, v)
         }
         try {
-            // `sendCmd` performs a blocking socket write; callers are often
-            // on Main (ViewModel scope), so switch to IO before touching
-            // the stream.
+            // Blocking socket write; callers are often on Main (ViewModel
+            // scope), so switch to IO before touching the stream. Unlike
+            // [sendCmd] this fails fast when disconnected instead of waiting
+            // out the full timeout for a reply that can never come. The
+            // deferred is registered before the check, and [disconnect]
+            // drains [inFlight] under the same lock, so it can't be orphaned.
             withContext(Dispatchers.IO) {
-                sendCmd(json.encodeToString(JsonObject.serializer(), payload))
+                val frame = json.encodeToString(JsonObject.serializer(), payload)
+                synchronized(this@DaemonClient) {
+                    val out = dataOut ?: throw IOException("daemon not connected")
+                    writeFrame(out, frame)
+                }
             }
         } catch (e: Exception) {
             inFlight.remove(reqId)
@@ -907,6 +974,7 @@ class DaemonClient @Inject constructor(
 
     @Synchronized
     fun disconnect() {
+        connGen++
         _connected.value = false
         _daemonInfo.value = null
         readerJob?.cancel()
@@ -936,8 +1004,14 @@ class DaemonClient @Inject constructor(
 
     private fun writeFrame(out: DataOutputStream, jsonStr: String) {
         val bytes = jsonStr.toByteArray(Charsets.UTF_8)
-        out.writeInt(bytes.size)
-        out.write(bytes)
+        if (bytes.size > MAX_FRAME_BYTES) {
+            throw IOException("outbound frame too large: ${bytes.size}")
+        }
+        // Header + body in one write: split writes can land in separate TCP
+        // segments, and a daemon read that times out between them loses
+        // frame sync.
+        val frame = ByteBuffer.allocate(4 + bytes.size).putInt(bytes.size).put(bytes).array()
+        out.write(frame)
         out.flush()
     }
 
@@ -955,10 +1029,9 @@ class DaemonClient @Inject constructor(
         return String(buf, Charsets.UTF_8)
     }
 
-    private fun startReader() {
+    private fun startReader(gen: Long, din: DataInputStream) {
         readerJob?.cancel()
         readerJob = scope.launch {
-            val din = dataIn ?: return@launch
             try {
                 while (isActive) {
                     val payload = readFrame(din) ?: run {
@@ -973,88 +1046,12 @@ class DaemonClient @Inject constructor(
                         continue
                     }
 
-                    val type = element.jsonObject["type"]?.jsonPrimitive?.content
-                    when (type) {
-                        "snapshot" -> {
-                            val snap = json.decodeFromJsonElement(
-                                DaemonSnapshot.serializer(), element
-                            )
-                            _snapshots.tryEmit(snap)
-                        }
-
-                        "pong" -> {
-                            Log.d(TAG, "pong")
-                        }
-
-                        "diag_indication" -> {
-                            val obj = element.jsonObject
-                            val source = obj["source"]?.jsonPrimitive?.contentOrNull
-                            val tsUs = obj["ts_us"]?.jsonPrimitive?.longOrNull ?: 0L
-                            val payload = obj["payload"]?.let { p ->
-                                if (p is JsonObject) p else null
-                            } ?: JsonObject(emptyMap())
-                            if (source != null) {
-                                _diagIndications.tryEmit(
-                                    DiagIndicationFrame(source, tsUs, payload),
-                                )
-                            }
-                        }
-
-                        "diag_log_record" -> {
-                            val record = element.jsonObject["record"]?.let { r ->
-                                if (r is JsonObject) r else null
-                            }
-                            if (record != null) {
-                                _diagLogRecords.tryEmit(DiagLogRecordFrame(record))
-                            } else {
-                                Log.w(TAG, "diag_log_record frame missing record obj")
-                            }
-                        }
-
-                        "cellular_event" -> {
-                            val event = element.jsonObject["event"]?.let { e ->
-                                if (e is JsonObject) e else null
-                            }
-                            if (event != null) {
-                                _cellularEvents.tryEmit(CellularEventFrame(event))
-                            } else {
-                                Log.w(TAG, "cellular_event frame missing event obj")
-                            }
-                        }
-
-                        "error" -> {
-                            val frame = json.decodeFromJsonElement(
-                                DaemonFrame.Error.serializer(), element
-                            )
-                            Log.w(TAG, "daemon error ${frame.code}: ${frame.msg}")
-                        }
-
-                        "response" -> {
-                            val obj = element.jsonObject
-                            val reqId = obj["id"]?.jsonPrimitive?.content?.toLongOrNull()
-                            if (reqId == null) {
-                                Log.w(TAG, "response frame missing id")
-                            } else {
-                                val deferred = inFlight.remove(reqId)
-                                if (deferred == null) {
-                                    Log.d(TAG, "response id=$reqId has no waiter (timed out?)")
-                                } else {
-                                    val ok = obj["ok"]?.jsonPrimitive?.content == "true"
-                                    if (ok) {
-                                        deferred.complete(obj["data"] ?: JsonNull)
-                                    } else {
-                                        val err = obj["err"]?.jsonPrimitive?.content ?: "unknown"
-                                        deferred.completeExceptionally(
-                                            IllegalStateException("rpc id=$reqId failed: $err")
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        else -> {
-                            Log.d(TAG, "ignoring frame type: $type")
-                        }
+                    // One malformed frame (non-object JSON, schema drift in a
+                    // snapshot / error frame) costs that frame, not the stream.
+                    try {
+                        handleFrame(element)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "failed to handle frame: ${e.message}")
                     }
                 }
             } catch (_: IOException) {
@@ -1062,8 +1059,98 @@ class DaemonClient @Inject constructor(
             } catch (e: Exception) {
                 Log.e(TAG, "reader: unexpected error: ${e.message}")
             } finally {
-                _connected.value = false
-                _daemonInfo.value = null
+                // Tear the whole connection down (close the socket, fail
+                // in-flight RPCs) — unless a newer connection has replaced
+                // ours, in which case this reader is stale and must not touch it.
+                synchronized(this@DaemonClient) {
+                    if (gen == connGen) disconnect()
+                }
+            }
+        }
+    }
+
+    private fun handleFrame(element: JsonElement) {
+        val type = (element as? JsonObject)?.get("type")?.jsonPrimitive?.contentOrNull
+        when (type) {
+            "snapshot" -> {
+                val snap = json.decodeFromJsonElement(
+                    DaemonSnapshot.serializer(), element
+                )
+                _snapshots.tryEmit(snap)
+            }
+
+            "pong" -> {
+                Log.d(TAG, "pong")
+            }
+
+            "diag_indication" -> {
+                val obj = element.jsonObject
+                val source = obj["source"]?.jsonPrimitive?.contentOrNull
+                val tsUs = obj["ts_us"]?.jsonPrimitive?.longOrNull ?: 0L
+                val payload = obj["payload"]?.let { p ->
+                    if (p is JsonObject) p else null
+                } ?: JsonObject(emptyMap())
+                if (source != null) {
+                    _diagIndications.tryEmit(
+                        DiagIndicationFrame(source, tsUs, payload),
+                    )
+                }
+            }
+
+            "diag_log_record" -> {
+                val record = element.jsonObject["record"]?.let { r ->
+                    if (r is JsonObject) r else null
+                }
+                if (record != null) {
+                    _diagLogRecords.tryEmit(DiagLogRecordFrame(record))
+                } else {
+                    Log.w(TAG, "diag_log_record frame missing record obj")
+                }
+            }
+
+            "cellular_event" -> {
+                val event = element.jsonObject["event"]?.let { e ->
+                    if (e is JsonObject) e else null
+                }
+                if (event != null) {
+                    _cellularEvents.tryEmit(CellularEventFrame(event))
+                } else {
+                    Log.w(TAG, "cellular_event frame missing event obj")
+                }
+            }
+
+            "error" -> {
+                val frame = json.decodeFromJsonElement(
+                    DaemonFrame.Error.serializer(), element
+                )
+                Log.w(TAG, "daemon error ${frame.code}: ${frame.msg}")
+            }
+
+            "response" -> {
+                val obj = element.jsonObject
+                val reqId = obj["id"]?.jsonPrimitive?.content?.toLongOrNull()
+                if (reqId == null) {
+                    Log.w(TAG, "response frame missing id")
+                } else {
+                    val deferred = inFlight.remove(reqId)
+                    if (deferred == null) {
+                        Log.d(TAG, "response id=$reqId has no waiter (timed out?)")
+                    } else {
+                        val ok = obj["ok"]?.jsonPrimitive?.content == "true"
+                        if (ok) {
+                            deferred.complete(obj["data"] ?: JsonNull)
+                        } else {
+                            val err = obj["err"]?.jsonPrimitive?.content ?: "unknown"
+                            deferred.completeExceptionally(
+                                IllegalStateException("rpc id=$reqId failed: $err")
+                            )
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                Log.d(TAG, "ignoring frame type: $type")
             }
         }
     }

@@ -8,8 +8,12 @@ use std::sync::{mpsc, Arc, Mutex, OnceLock};
 
 use super::event::CellularEvent;
 
+/// Per-subscriber queue bound; a stalled consumer drops events rather than
+/// growing daemon memory without limit.
+const SUB_QUEUE_CAPACITY: usize = 1024;
+
 pub struct EventsBus {
-    subs: Arc<Mutex<Vec<mpsc::Sender<CellularEvent>>>>,
+    subs: Arc<Mutex<Vec<mpsc::SyncSender<CellularEvent>>>>,
 }
 
 impl EventsBus {
@@ -18,14 +22,16 @@ impl EventsBus {
     }
 
     pub fn subscribe(&self) -> mpsc::Receiver<CellularEvent> {
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(SUB_QUEUE_CAPACITY);
         self.subs.lock().unwrap().push(tx);
         rx
     }
 
     pub fn publish(&self, event: CellularEvent) {
         let mut subs = self.subs.lock().unwrap();
-        subs.retain(|tx| tx.send(event.clone()).is_ok());
+        subs.retain(|tx| {
+            !matches!(tx.try_send(event.clone()), Err(mpsc::TrySendError::Disconnected(_)))
+        });
     }
 
     pub fn subscriber_count(&self) -> usize {
@@ -78,5 +84,16 @@ mod tests {
         bus.publish(fake_event());
         let _ = keeper.try_recv().unwrap();
         assert_eq!(bus.subscriber_count(), 1);
+    }
+
+    #[test]
+    fn stalled_subscriber_is_bounded_not_pruned() {
+        let bus = EventsBus::new();
+        let stalled = bus.subscribe();
+        for _ in 0..SUB_QUEUE_CAPACITY + 10 {
+            bus.publish(fake_event());
+        }
+        assert_eq!(bus.subscriber_count(), 1);
+        assert_eq!(stalled.try_iter().count(), SUB_QUEUE_CAPACITY);
     }
 }

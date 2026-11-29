@@ -198,6 +198,10 @@
     <string name="update_dialog_minimize">在后台下载</string>
     <string name="update_dialog_ready_to_install">已下载完成（版本 %d），可以安装</string>
     <string name="update_dialog_failed_reason">下载失败：%s</string>
+    <string name="update_dialog_verifying">正在校验…</string>
+    <string name="update_dialog_verify_failed">下载的文件未通过校验，已删除</string>
+    <string name="update_dialog_downgrade_notice">%1$s 比当前安装的版本（%2$s）更旧。Android 无法用旧版本覆盖安装新版本，切换需要先卸载应用，这会清除应用的全部数据。</string>
+    <string name="update_dialog_open_release">打开发布页面</string>
     <string name="settings_language">语言</string>
     <string name="settings_language_system">跟随系统</string>
     <string name="settings_version_format">版本 %s</string>

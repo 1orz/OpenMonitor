@@ -95,6 +95,8 @@ fun BatteryHistoryChart(
      * prompt so the user understands why it's empty and where to fix it.
      */
     recordingEnabled: Boolean = true,
+    /** Discharged energy over the window, from [BatteryViewModel.dischargedEnergyWh]. */
+    totalEnergyWh: Double = 0.0,
 ) {
     val view = LocalView.current
     val textMeasurer = rememberTextMeasurer()
@@ -387,10 +389,14 @@ fun BatteryHistoryChart(
                                 measured.size.width + 16f
                             val tooltipH =
                                 measured.size.height + 12f
+                            // coerceIn throws when min > max, i.e. the tooltip
+                            // is wider than the plot (narrow window / large
+                            // font). Fall back to left-aligning and let it
+                            // overflow on the right, as CurrentSparkline does.
                             val tooltipX =
                                 (px - tooltipW / 2).coerceIn(
                                     chartLeft,
-                                    chartRight - tooltipW,
+                                    maxOf(chartLeft, chartRight - tooltipW),
                                 )
                             val tooltipY =
                                 (py - tooltipH - 10f).coerceAtLeast(0f)
@@ -438,7 +444,7 @@ fun BatteryHistoryChart(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                 ) {
                     SummaryItem(
-                        value = "%.1fWh".format(computeTotalWh(points)),
+                        value = "%.1fWh".format(totalEnergyWh),
                         label = stringResource(R.string.battery_total_energy),
                     )
                     SummaryItem(
@@ -598,16 +604,6 @@ private fun DrawScope.drawAppIcons(
             dstSize = IntSize(iconSize.roundToInt(), iconSize.roundToInt()),
         )
     }
-}
-
-private fun computeTotalWh(points: List<BatteryChartPoint>): Double {
-    if (points.size < 2) return 0.0
-    var totalWs = 0.0
-    for (i in 1 until points.size) {
-        val dt = (points[i].timestamp - points[i - 1].timestamp) / 1000.0 // seconds
-        totalWs += points[i].displayPowerW * dt
-    }
-    return totalWs / 3600.0
 }
 
 @Composable

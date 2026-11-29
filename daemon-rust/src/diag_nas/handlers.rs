@@ -1,6 +1,6 @@
 //! `LogHandler` adapters for NAS log codes:
 //! - 0xB0EC / 0xB0ED  — LTE EMM plain OTA in/out (TS 24.301)
-//! - 0xB0E5 / 0xB0E6  — LTE ESM plain OTA in/out
+//! - 0xB0E2 / 0xB0E3  — LTE ESM plain OTA in/out
 //! - 0xB97F / 0xB980  — 5GMM plain OTA in/out (TS 24.501)
 //! - 0xB981 / 0xB982  — 5GSM plain OTA in/out
 //!
@@ -40,8 +40,8 @@ const SUBPACKET_HEADER_LEN: usize = 4;
 fn nas_dir_from_log_code(log_code: u16) -> Direction {
     match log_code {
         // LTE EMM / ESM
-        0xB0EC | 0xB0E5 => Direction::Downlink, // *_OTA_IN
-        0xB0ED | 0xB0E6 => Direction::Uplink,   // *_OTA_OUT
+        0xB0EC | 0xB0E2 => Direction::Downlink, // *_OTA_IN
+        0xB0ED | 0xB0E3 => Direction::Uplink,   // *_OTA_OUT
         // 5GMM / 5GSM
         0xB97F | 0xB981 => Direction::Downlink, // *_OTA_IN
         0xB980 | 0xB982 => Direction::Uplink,   // *_OTA_OUT
@@ -129,23 +129,25 @@ impl LogHandler for LteNasEmmPlainHandler {
         };
         match parse_lte_emm(nas_bytes) {
             Ok(m) => {
-                let raw_ies = extract_tlv_ies(&m.ie_block);
-                // DL/UL NAS Transport (0x62 / 0x63 per TS 24.301 §9.8.1)
-                // carries a NAS message container IE 0x7B holding CP-DATA
-                // / DTAP-CC. Try the nested decode before falling back to
-                // the plain EMM row. Note: 0x68 is a 5GMM msg_type — not
-                // LTE EMM — and was a copy/paste typo here previously.
+                // DL/UL NAS Transport (0x62 / 0x63, TS 24.301 §8.2.12 /
+                // §8.2.30) open with the mandatory NAS message container as
+                // an LV (1-octet length, no IEI) holding CP-DATA / DTAP-CC.
+                // Try the nested decode before falling back to the plain
+                // EMM row, and scan for optional IEs only after it.
                 let is_transport = matches!(m.msg_type as u8, 0x62 | 0x63);
-                if is_transport {
-                    if let Some(container) = find_nas_container(&raw_ies) {
-                        if let Some(d) = try_decode_sms(&container, direction) {
-                            return d;
-                        }
-                        if let Some(d) = try_decode_dtap_cc(&container, direction) {
-                            return d;
-                        }
+                let transport = if is_transport { split_lv(&m.ie_block) } else { None };
+                if let Some((container, _)) = transport {
+                    if let Some(d) = try_decode_sms(container, direction) {
+                        return d;
+                    }
+                    if let Some(d) = try_decode_dtap_cc(container, direction) {
+                        return d;
                     }
                 }
+                let raw_ies = match transport {
+                    Some((_, optional)) => extract_tlv_ies(optional),
+                    None => extract_tlv_ies(&m.ie_block),
+                };
                 let ies = decode_ies(MessageContext::LteEmm, &raw_ies);
                 Decoded::LteEmmPlain {
                     direction,
@@ -160,21 +162,12 @@ impl LogHandler for LteNasEmmPlainHandler {
     }
 }
 
-/// Return the bytes of the LTE EMM NAS message container IE (IEI 0x7B,
-/// TS 24.301 §9.9.3.22). Encoded as TLV-E (2-byte length), but our greedy
-/// scan promotes it as TLV — strip the leading 2-byte length field if it
-/// matches the rest of the buffer.
-fn find_nas_container(ies: &[Ie]) -> Option<Vec<u8>> {
-    let ie = ies.iter().find(|i| i.iei == 0x7B)?;
-    let b = &ie.bytes;
-    // TLV-E embedded inside a TLV scan: first 2 bytes = container length.
-    if b.len() >= 2 {
-        let advertised = ((b[0] as usize) << 8) | (b[1] as usize);
-        if advertised + 2 == b.len() {
-            return Some(b[2..].to_vec());
-        }
-    }
-    Some(b.clone())
+/// Split a mandatory LV IE (1-octet length) off the front of `buf`.
+/// Returns `(value, rest)`; `None` when the length overruns the buffer.
+fn split_lv(buf: &[u8]) -> Option<(&[u8], &[u8])> {
+    let len = *buf.first()? as usize;
+    let value = buf.get(1..1 + len)?;
+    Some((value, &buf[1 + len..]))
 }
 
 /// Try to decode `container` as an SMS CP/RP/TPDU stack. Returns the
@@ -336,19 +329,25 @@ impl LogHandler for Nr5gmmPlainHandler {
         }
         match parse_5gmm(nas_bytes) {
             Ok(m) => {
-                let raw_ies = extract_tlv_ies(&m.ie_block);
                 // UL/DL NAS Transport (0x67 / 0x68) Payload Container can
-                // carry SMS over NAS (Payload Container Type = 0b1000) —
-                // try the nested SMS decode before falling back. TS 24.501
-                // §9.11.3.39.
+                // carry SMS over NAS (Payload Container Type = 0010) — try
+                // the nested SMS decode before falling back. TS 24.501
+                // §8.2.10 / §8.2.11, §9.11.3.40.
                 let is_transport = matches!(m.msg_type as u8, 0x67 | 0x68);
-                if is_transport {
-                    if let Some(container) = find_5g_payload_container_sms(&m.ie_block, &raw_ies) {
-                        if let Some(d) = try_decode_sms(&container, direction) {
-                            return d;
-                        }
+                let transport = if is_transport {
+                    split_5g_payload_container(&m.ie_block)
+                } else {
+                    None
+                };
+                if let Some((PAYLOAD_CONTAINER_TYPE_SMS, container, _)) = transport {
+                    if let Some(d) = try_decode_sms(container, direction) {
+                        return d;
                     }
                 }
+                let raw_ies = match transport {
+                    Some((_, _, optional)) => extract_tlv_ies(optional),
+                    None => extract_tlv_ies(&m.ie_block),
+                };
                 let ies = decode_ies(MessageContext::Nr5gmm, &raw_ies);
                 // Tag permissive recoveries (X65 vendor-wrapped frames) so the
                 // UI knows the EPD offset was inferred rather than at byte 0.
@@ -370,31 +369,18 @@ impl LogHandler for Nr5gmmPlainHandler {
     }
 }
 
-/// 5GMM DL/UL NAS Transport Payload Container Type (TS 24.501 §9.11.3.40)
-/// is a 4-bit value in the high nibble of byte 0 of the IE block, with
-/// the Payload Container IE following (LV-E, IEI 0x7B). Returns the bytes
-/// only when Payload Container Type == 0b1000 (SMS over NAS).
-fn find_5g_payload_container_sms(ie_block: &[u8], raw_ies: &[Ie]) -> Option<Vec<u8>> {
-    // Payload Container Type is a half-octet at the very start of the IE
-    // section (mandatory V).
-    if ie_block.is_empty() {
-        return None;
-    }
-    let pct = (ie_block[0] >> 4) & 0x0F;
-    if pct != 0b1000 {
-        return None;
-    }
-    // The Payload Container IE proper carries IEI 0x7B with a 2-byte
-    // length. Same TLV-E disambiguation as LTE.
-    let ie = raw_ies.iter().find(|i| i.iei == 0x7B)?;
-    let b = &ie.bytes;
-    if b.len() >= 2 {
-        let advertised = ((b[0] as usize) << 8) | (b[1] as usize);
-        if advertised + 2 == b.len() {
-            return Some(b[2..].to_vec());
-        }
-    }
-    Some(b.clone())
+/// Payload container type "SMS" (TS 24.501 Table 9.11.3.40.1).
+const PAYLOAD_CONTAINER_TYPE_SMS: u8 = 0b0010;
+
+/// Split the mandatory fields of a 5GMM DL/UL NAS Transport IE block:
+/// the Payload container type half-octet (bits 1-4 of the first octet; the
+/// high nibble is spare) followed by the Payload container LV-E (2-octet
+/// length, no IEI). Returns `(container_type, container, optional_ies)`.
+fn split_5g_payload_container(ie_block: &[u8]) -> Option<(u8, &[u8], &[u8])> {
+    let pct = ie_block.first()? & 0x0F;
+    let len = u16::from_be_bytes([*ie_block.get(1)?, *ie_block.get(2)?]) as usize;
+    let container = ie_block.get(3..3 + len)?;
+    Some((pct, container, &ie_block[3 + len..]))
 }
 
 pub struct Nr5gsmPlainHandler;
@@ -470,9 +456,10 @@ mod tests {
 
     #[test]
     fn lte_esm_ul_pdn_connect() {
-        // 0xB0E6 is the ESM OUT log code (UE → net), per SCAT naming.
+        // 0xB0E3 is the ESM plain OTA OUT log code (UE → net), per
+        // SCAT / QCSuper naming.
         let nas = [0x02, 0x01, 0xD0];
-        let raw = synth_log_packet(0xB0E6, &nas, 1);
+        let raw = synth_log_packet(0xB0E3, &nas, 1);
         let pkt = LogPacket::parse(&raw).expect("log");
         match LteNasEsmPlainHandler.handle(&pkt) {
             Decoded::LteEsmPlain { direction, pti, msg_name, .. } => {
@@ -517,6 +504,69 @@ mod tests {
             }
             other => panic!("expected Nr5gsmPlain, got {other:?}"),
         }
+    }
+
+    /// CP-DATA → RP-DATA(n→ms) → SMS-DELIVER "hi" (GSM-7).
+    fn cp_data_hi() -> Vec<u8> {
+        let tpdu = [
+            0x04, 6, 0x91, 0x21, 0x43, 0x65, // TP-OA "+123456"
+            0x00, 0x00, // TP-PID, TP-DCS
+            0x22, 0x05, 0x12, 0x13, 0x24, 0x35, 0x00, // TP-SCTS
+            2, 0xE8, 0x34, // TP-UDL=2, "hi" packed
+        ];
+        let mut rp = vec![0x01, 0x00, 0x07, 0x91, 0x21, 0x43, 0x65, 0x87, 0x09, 0xF1, 0x00];
+        rp.push(tpdu.len() as u8);
+        rp.extend_from_slice(&tpdu);
+        let mut cp = vec![0x09, 0x01, rp.len() as u8];
+        cp.extend_from_slice(&rp);
+        cp
+    }
+
+    #[test]
+    fn lte_dl_nas_transport_lv_container_decodes_sms() {
+        // EMM DL NAS Transport: 07 62 | LV NAS message container (no IEI).
+        let cp = cp_data_hi();
+        let mut nas = vec![0x07, 0x62, cp.len() as u8];
+        nas.extend_from_slice(&cp);
+        let raw = synth_log_packet(0xB0EC, &nas, 0);
+        let pkt = LogPacket::parse(&raw).expect("log");
+        match LteNasEmmPlainHandler.handle(&pkt) {
+            Decoded::Sms { direction, text, .. } => {
+                assert_eq!(direction, Direction::Downlink);
+                assert_eq!(text.as_deref(), Some("hi"));
+            }
+            other => panic!("expected Sms, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn nr_dl_nas_transport_sms_payload_container_decodes_sms() {
+        // 5GMM DL NAS Transport: 7E 00 68 | spare|PCT=0010 | LV-E container.
+        let cp = cp_data_hi();
+        let mut nas = vec![0x7E, 0x00, 0x68, 0x02];
+        nas.extend_from_slice(&(cp.len() as u16).to_be_bytes());
+        nas.extend_from_slice(&cp);
+        let raw = synth_log_packet(0xB97F, &nas, 0);
+        let pkt = LogPacket::parse(&raw).expect("log");
+        match Nr5gmmPlainHandler.handle(&pkt) {
+            Decoded::Sms { direction, text, .. } => {
+                assert_eq!(direction, Direction::Downlink);
+                assert_eq!(text.as_deref(), Some("hi"));
+            }
+            other => panic!("expected Sms, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn nr_nas_transport_non_sms_container_stays_5gmm() {
+        // PCT=0001 (N1 SM information) must not be decoded as SMS.
+        let cp = cp_data_hi();
+        let mut nas = vec![0x7E, 0x00, 0x68, 0x01];
+        nas.extend_from_slice(&(cp.len() as u16).to_be_bytes());
+        nas.extend_from_slice(&cp);
+        let raw = synth_log_packet(0xB97F, &nas, 0);
+        let pkt = LogPacket::parse(&raw).expect("log");
+        assert!(matches!(Nr5gmmPlainHandler.handle(&pkt), Decoded::Nr5gmmPlain { .. }));
     }
 
     #[test]

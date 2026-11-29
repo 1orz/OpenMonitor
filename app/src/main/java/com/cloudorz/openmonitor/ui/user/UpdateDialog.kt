@@ -22,6 +22,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,14 +31,17 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.unit.dp
+import com.cloudorz.openmonitor.BuildConfig
 import com.cloudorz.openmonitor.R
 import com.cloudorz.openmonitor.ui.util.DownloadMirror
 import com.cloudorz.openmonitor.ui.util.DownloadState
+import com.cloudorz.openmonitor.ui.util.UpdateChecker
 import com.cloudorz.openmonitor.ui.util.UpdateDownloader
 import com.cloudorz.openmonitor.ui.util.UpdateInfo
 import com.cloudorz.openmonitor.ui.util.UpdateInstaller
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownTypography
+import kotlinx.coroutines.launch
 
 @Composable
 fun UpdateDialog(
@@ -48,6 +52,8 @@ fun UpdateDialog(
     val context = LocalContext.current
     var downloadId by remember { mutableStateOf<Long?>(null) }
     var state by remember { mutableStateOf<DownloadState>(DownloadState.Idle) }
+    var verifying by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val downloadUrl = remember(info.downloadUrl, mirror) { mirror.rewrite(info.downloadUrl) }
 
     LaunchedEffect(downloadId) {
@@ -94,15 +100,33 @@ fun UpdateDialog(
 
                 Spacer(Modifier.height(12.dp))
 
-                DownloadStatusRow(
-                    state = state,
-                    versionCode = info.versionCode,
-                )
+                if (info.isDowngrade) {
+                    // PackageInstaller rejects a lower versionCode over an installed
+                    // release build, so don't offer a download that can't install.
+                    Text(
+                        text = stringResource(
+                            R.string.update_dialog_downgrade_notice,
+                            info.versionName,
+                            BuildConfig.VERSION_NAME,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                } else {
+                    DownloadStatusRow(
+                        state = state,
+                        versionCode = info.versionCode,
+                    )
+                }
             }
         },
         confirmButton = {
             val current = state
-            when (current) {
+            if (info.isDowngrade) {
+                Button(onClick = { UpdateChecker.openDownload(context, info.releaseUrl) }) {
+                    Text(stringResource(R.string.update_dialog_open_release))
+                }
+            } else when (current) {
                 is DownloadState.Idle -> {
                     Button(onClick = {
                         downloadId = UpdateDownloader.startOrResume(
@@ -127,10 +151,36 @@ fun UpdateDialog(
                 }
 
                 is DownloadState.Completed -> {
-                    Button(onClick = {
-                        UpdateInstaller.installApk(context, current.uri)
-                    }) {
-                        Text(stringResource(R.string.update_dialog_install))
+                    Button(
+                        enabled = !verifying,
+                        onClick = {
+                            verifying = true
+                            scope.launch {
+                                // The APK may have come through a third-party mirror:
+                                // check package/signer/version (+digest) before installing.
+                                val verified = UpdateInstaller.verify(
+                                    context = context,
+                                    downloadedUri = current.uri,
+                                    expectedVersionCode = info.versionCode,
+                                    expectedSha256 = info.sha256,
+                                )
+                                verifying = false
+                                if (verified != null) {
+                                    UpdateInstaller.installApk(context, verified)
+                                } else {
+                                    UpdateDownloader.cancel(context)
+                                    downloadId = null
+                                    state = DownloadState.Failed(UpdateInstaller.ERROR_VERIFICATION_FAILED)
+                                }
+                            }
+                        },
+                    ) {
+                        Text(
+                            stringResource(
+                                if (verifying) R.string.update_dialog_verifying
+                                else R.string.update_dialog_install,
+                            ),
+                        )
                     }
                 }
 
@@ -217,10 +267,14 @@ private fun DownloadStatusRow(state: DownloadState, versionCode: Int) {
 
         is DownloadState.Failed -> {
             Text(
-                text = stringResource(
-                    R.string.update_dialog_failed_reason,
-                    describeFailure(state.reason),
-                ),
+                text = if (state.reason == UpdateInstaller.ERROR_VERIFICATION_FAILED) {
+                    stringResource(R.string.update_dialog_verify_failed)
+                } else {
+                    stringResource(
+                        R.string.update_dialog_failed_reason,
+                        describeFailure(state.reason),
+                    )
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
             )
