@@ -1,8 +1,10 @@
 //! FPS collector — port of `reference/go-daemon/collector/fps.go`.
 //!
 //! Runs in its own thread (`om-fps`), sampling SurfaceFlinger timestats every
-//! 500 ms. Uses the same sticky-layer, BLAST-priority, `--latency` fallback,
-//! and PerfDog jank algorithm as the validated Go daemon.
+//! 500 ms while a client that wants FPS looks at a live screen; otherwise it
+//! parks with timestats disabled (see [`crate::activity`]). Uses the same
+//! sticky-layer, BLAST-priority, `--latency` fallback, and PerfDog jank
+//! algorithm as the validated Go daemon.
 //!
 //! Every SurfaceFlinger query goes through [`sf_dump`]: a direct binder
 //! `dump()` (see [`crate::binder`]) with a hard 5-second timeout so a slow
@@ -15,6 +17,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::activity::{interest, Activity};
 use crate::binder;
 use crate::focus;
 use crate::snapshot::SnapshotStore;
@@ -32,10 +35,10 @@ fn sf_dump(args: &[&str]) -> Vec<u8> {
 const JANK_BASELINE_MS: f64 = 1000.0 / 60.0;
 
 /// Spawn the FPS collector thread. Returns immediately.
-pub fn start(store: SnapshotStore, exit: Arc<AtomicBool>) {
+pub fn start(store: SnapshotStore, activity: Activity, exit: Arc<AtomicBool>) {
     thread::Builder::new()
         .name("om-fps".into())
-        .spawn(move || run_loop(store, exit))
+        .spawn(move || run_loop(store, activity, exit))
         .expect("spawn fps thread");
 }
 
@@ -113,16 +116,32 @@ const META_PROBE_INTERVAL: Duration = Duration::from_secs(10);
 
 // ── Main loop ───────────────────────────────────────────────────────
 
-fn run_loop(store: SnapshotStore, exit: Arc<AtomicBool>) {
-    enable_timestats();
-    log::info!("fps: timestats enabled, sampling every 500 ms");
-
+fn run_loop(store: SnapshotStore, activity: Activity, exit: Arc<AtomicBool>) {
     let mut state = State::new();
+    // Starts paused: timestats is only switched on once a client that wants
+    // FPS is looking at a live screen.
+    let mut paused = true;
 
     loop {
         if exit.load(Ordering::Acquire) {
             log::info!("fps: exit flag set, stopping");
             return;
+        }
+
+        // No client, screen off, or nobody asked for FPS: every tick would be
+        // two SurfaceFlinger dumps for nobody. Park until that changes.
+        let gen = activity.generation();
+        if !activity.view().active_for(interest::FPS) {
+            if !paused {
+                pause(&mut state, &store);
+                paused = true;
+            }
+            activity.wait_since(gen, PAUSED_RECHECK, &exit);
+            continue;
+        }
+        if paused {
+            resume(&mut state);
+            paused = false;
         }
 
         sample(&mut state, &store);
@@ -137,6 +156,35 @@ fn run_loop(store: SnapshotStore, exit: Arc<AtomicBool>) {
             thread::sleep(Duration::from_millis(50));
         }
     }
+}
+
+/// Upper bound on a paused `om-fps` wait; changes normally wake it sooner.
+const PAUSED_RECHECK: Duration = Duration::from_secs(30);
+
+/// Stop sampling: switch SurfaceFlinger timestats off (it costs SF work on
+/// every frame while enabled) and blank the FPS block so a client arriving
+/// later does not read a stale rate.
+fn pause(state: &mut State, store: &SnapshotStore) {
+    log::info!("fps: nobody watching, pausing (timestats off)");
+    sf_dump(&["--timestats", "-disable"]);
+    state.zero_streak = 0;
+    store.update(|d| {
+        d.fps.x100 = 0;
+        d.fps.frame_time_avg_x100 = -1;
+        d.fps.frame_time_max_x100 = -1;
+        d.fps.frame_times_x100 = Vec::new();
+    });
+}
+
+/// Restart sampling with fresh baselines — deltas must not span the pause.
+fn resume(state: &mut State) {
+    enable_timestats();
+    log::info!("fps: timestats enabled, sampling every 500 ms");
+    state.last_reenable = Instant::now();
+    state.consecutive_errors = 0;
+    state.prev_counts.clear();
+    state.prev_time = None;
+    state.last_frame_ns = 0;
 }
 
 // ── Timestats enable / recovery ─────────────────────────────────────

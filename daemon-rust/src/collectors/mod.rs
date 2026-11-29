@@ -8,12 +8,19 @@
 //! FPS and foreground detection are handled by *separate* threads (see
 //! `crate::fps` and `crate::fg`) so that a slow `dumpsys` subprocess can
 //! never stall the main data plane.
+//!
+//! While nobody is looking (no client, or the screen is off — see
+//! [`crate::activity`]) the sampler drops to one tick per
+//! [`crate::activity::IDLE_SAMPLE_INTERVAL`] and only runs the readers some
+//! client declared interest in. Battery is always read: the CSV archiver
+//! builds its rows from this snapshot.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
+use crate::activity::{self, interest, Activity};
 use crate::snapshot::{SnapshotStore, TopicStore, CPU_CORES_MAX};
 
 pub mod cached_file;
@@ -30,75 +37,117 @@ pub mod thermal;
 pub const SAMPLE_INTERVAL_MS: u32 = 500;
 
 /// Spawn the sysfs sampler. The thread runs until `exit_flag` is observed.
-pub fn start_sampler(store: SnapshotStore, topics: TopicStore, exit_flag: Arc<AtomicBool>) {
+pub fn start_sampler(
+    store: SnapshotStore,
+    topics: TopicStore,
+    activity: Activity,
+    exit_flag: Arc<AtomicBool>,
+) {
     thread::Builder::new()
         .name("om-sampler".into())
-        .spawn(move || sampler_loop(store, topics, exit_flag))
+        .spawn(move || sampler_loop(store, topics, activity, exit_flag))
         .expect("spawn sampler thread");
 }
 
 /// Spawn the process/thread sampler. Stays parked while no consumer has
-/// opted in via `set_topics`.
-pub fn start_proc_sampler(store: SnapshotStore, topics: TopicStore, exit_flag: Arc<AtomicBool>) {
+/// opted in via `set_topics`, or nobody is looking (see [`Activity`]).
+pub fn start_proc_sampler(
+    store: SnapshotStore,
+    topics: TopicStore,
+    activity: Activity,
+    exit_flag: Arc<AtomicBool>,
+) {
     thread::Builder::new()
         .name("om-proc-sampler".into())
-        .spawn(move || proc_sampler::run(store, topics, exit_flag))
+        .spawn(move || proc_sampler::run(store, topics, activity, exit_flag))
         .expect("spawn proc sampler thread");
 }
 
-fn sampler_loop(store: SnapshotStore, topics: TopicStore, exit_flag: Arc<AtomicBool>) {
+fn sampler_loop(store: SnapshotStore, topics: TopicStore, activity: Activity, exit_flag: Arc<AtomicBool>) {
     let mut power = power::PowerReader::open();
     let mut cpu = cpu::CpuReader::open();
     let mut thermal = thermal::ThermalReader::open();
     let mut gpu = gpu::GpuReader::open();
     let mut mem = memory::MemoryReader::open();
+    let active_interval = Duration::from_millis(SAMPLE_INTERVAL_MS as u64);
+    let mut was_idle = false;
 
     while !exit_flag.load(Ordering::Acquire) {
         let t0 = std::time::Instant::now();
 
+        // Generation first: a change landing while we sample still cuts the
+        // idle wait below short.
+        let gen = activity.generation();
+        let view = activity.view();
+        if view.idle() != was_idle {
+            was_idle = view.idle();
+            log::info!(
+                "sampler: {} (clients={} screen_on={})",
+                if was_idle { "idle, slowing down" } else { "active, full rate" },
+                view.clients,
+                view.screen_on,
+            );
+        }
+        // Readers nobody asked for are skipped; their snapshot blocks keep
+        // the last values. Battery is always read — the archiver needs it.
+        let plan = activity::sampler_plan(&view);
+
         let now_ns = now_monotonic_ns();
         let p = power.sample();
-        let c = cpu.sample();
-        let th = thermal.sample(topics.thermal_zones());
-        let g = gpu.sample();
-        let m = mem.sample();
+        let c = plan.cpu.then(|| cpu.sample());
+        let th = plan
+            .thermal
+            .then(|| thermal.sample(topics.thermal_zones() && view.wants(interest::THERMAL)));
+        let g = plan.gpu.then(|| gpu.sample());
+        let m = plan.mem.then(|| mem.sample());
 
         store.update(|snap| {
             snap.ts_ns = now_ns;
 
             // CPU
             // Each array is indexed by cpu id; fill each from its own length.
-            for i in 0..CPU_CORES_MAX {
-                snap.cpu.load[i] = c.load_pct.get(i).copied().unwrap_or(-1);
-                snap.cpu.freq[i] = c.freq_mhz.get(i).copied().unwrap_or(-1);
-                snap.cpu.core_cycles_per_sec[i] =
-                    if i < c.cycles_per_sec.len() { c.cycles_per_sec[i] } else { -1 };
+            if let Some(c) = &c {
+                for i in 0..CPU_CORES_MAX {
+                    snap.cpu.load[i] = c.load_pct.get(i).copied().unwrap_or(-1);
+                    snap.cpu.freq[i] = c.freq_mhz.get(i).copied().unwrap_or(-1);
+                    snap.cpu.core_cycles_per_sec[i] =
+                        if i < c.cycles_per_sec.len() { c.cycles_per_sec[i] } else { -1 };
+                }
+                snap.cpu.cycle_source = c.cycle_source;
             }
-            snap.cpu.cycle_source = c.cycle_source;
-            snap.cpu.temp_x10 = th.cpu_c_x10;
 
             // GPU
-            snap.gpu.freq = g.freq_mhz;
-            snap.gpu.load = g.load_pct;
-            snap.gpu.temp_x10 = th.gpu_c_x10;
+            if let Some(g) = &g {
+                snap.gpu.freq = g.freq_mhz;
+                snap.gpu.load = g.load_pct;
+            }
+
+            if let Some(th) = &th {
+                snap.cpu.temp_x10 = th.cpu_c_x10;
+                snap.gpu.temp_x10 = th.gpu_c_x10;
+                // Full thermal zone list — empty Vec when the topic is off.
+                snap.thermal.zones = th.zones.clone();
+            }
 
             // Memory
-            snap.mem.total_mb = m.total_mb;
-            snap.mem.avail_mb = m.avail_mb;
-            snap.mem.ddr_mbps = m.ddr_freq_mbps;
-            snap.mem.free_kb = m.free_kb;
-            snap.mem.buffers_kb = m.buffers_kb;
-            snap.mem.cached_kb = m.cached_kb;
-            snap.mem.swap_total_kb = m.swap_total_kb;
-            snap.mem.swap_free_kb = m.swap_free_kb;
-            snap.mem.swap_cached_kb = m.swap_cached_kb;
+            if let Some(m) = &m {
+                snap.mem.total_mb = m.total_mb;
+                snap.mem.avail_mb = m.avail_mb;
+                snap.mem.ddr_mbps = m.ddr_freq_mbps;
+                snap.mem.free_kb = m.free_kb;
+                snap.mem.buffers_kb = m.buffers_kb;
+                snap.mem.cached_kb = m.cached_kb;
+                snap.mem.swap_total_kb = m.swap_total_kb;
+                snap.mem.swap_free_kb = m.swap_free_kb;
+                snap.mem.swap_cached_kb = m.swap_cached_kb;
 
-            // zram
-            snap.zram.orig_kb = m.zram_orig_kb;
-            snap.zram.compr_kb = m.zram_compr_kb;
-            snap.zram.used_kb = m.zram_used_kb;
-            snap.zram.limit_kb = m.zram_limit_kb;
-            snap.zram.max_kb = m.zram_max_kb;
+                // zram
+                snap.zram.orig_kb = m.zram_orig_kb;
+                snap.zram.compr_kb = m.zram_compr_kb;
+                snap.zram.used_kb = m.zram_used_kb;
+                snap.zram.limit_kb = m.zram_limit_kb;
+                snap.zram.max_kb = m.zram_max_kb;
+            }
 
             // Battery
             snap.batt.current_ma = p.current_ma;
@@ -107,15 +156,17 @@ fn sampler_loop(store: SnapshotStore, topics: TopicStore, exit_flag: Arc<AtomicB
             snap.batt.capacity = p.capacity;
             snap.batt.status = p.status;
             snap.batt.current_raw = p.current_raw;
-
-            // Full thermal zone list — empty Vec when the topic is off.
-            snap.thermal.zones = th.zones.clone();
         });
 
         let elapsed = t0.elapsed();
-        let target = Duration::from_millis(SAMPLE_INTERVAL_MS as u64);
+        let target = activity::sampler_interval(&view, active_interval);
         if elapsed < target {
-            thread::sleep(target - elapsed);
+            if view.idle() {
+                // Slow tick, but a new client / screen-on wakes us at once.
+                activity.wait_since(gen, target - elapsed, &exit_flag);
+            } else {
+                thread::sleep(target - elapsed);
+            }
         }
     }
 }
