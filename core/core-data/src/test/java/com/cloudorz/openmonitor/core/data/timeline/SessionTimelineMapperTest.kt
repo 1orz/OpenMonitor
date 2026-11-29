@@ -58,24 +58,115 @@ class SessionTimelineMapperTest {
     }
 
     @Test
+    fun `rrc setup and release on every idle cycle are dropped`() {
+        assertNull(daemonEvent("lte_rrc_connection_setup", "RRC rrcConnectionSetup (DL_CCCH)"))
+        assertNull(daemonEvent("lte_rrc_connection_release", "RRC rrcConnectionRelease (DL_DCCH)", outcome = "success"))
+        assertNull(daemonEvent("nr_rrc_setup", "NR RRC rrcSetup (DL_CCCH)"))
+        assertNull(daemonEvent("nr_rrc_release", "NR RRC rrcRelease (DL_DCCH)", outcome = "success"))
+        assertNull(daemonEvent("lte_tracking_area_update_accept", "EMM Tracking area update accept", outcome = "success"))
+        assertNull(daemonEvent("nr5g_pdu_session_establish_accept", "5GSM PDU session establishment accept", outcome = "success"))
+        assertNull(daemonEvent("real_signal_drop", "RSRP -95 -> -110"))
+    }
+
+    @Test
+    fun `routine kinds that fail are kept`() {
+        assertEquals("nr_rrc_setup", daemonEvent("nr_rrc_setup", "NR RRC rrcSetup", outcome = "failure")?.kind)
+        assertEquals("signal_drop", daemonEvent("real_signal_drop", "RSRP lost", outcome = "failure")?.kind)
+    }
+
+    @Test
     fun `noisy kind with failure outcome is kept`() {
         val ev = daemonEvent("lte_security_mode_command", "EMM security mode reject", outcome = "failure")
         assertEquals("lte_security_mode_command", ev?.kind)
     }
 
+    /** One daemon `DecodedIe` as serialised on the wire. */
+    private fun ie(name: String, value: String) =
+        """{"iei": null, "name": "$name", "value": $value, "raw_hex": ""}"""
+
+    private fun list(vararg entries: String) = """{"kind": "list", "entries": [${entries.joinToString(",")}]}"""
+
+    private val unknown = """{"kind": "unknown"}"""
+
+    /**
+     * Hampi-walked LTE DL-DCCH reconfiguration (root → message → C1 →
+     * RrcConnectionReconfiguration → … r8 IEs) with the given
+     * `mobility_control_info` value.
+     */
+    private fun lteReconfigDetails(mobility: String): String {
+        val r8 = ie(
+            "RrcConnectionReconfiguration_r8",
+            list(ie("meas_config", unknown), ie("mobility_control_info", mobility)),
+        )
+        val msg = ie(
+            "RrcConnectionReconfiguration",
+            list(ie("rrc_transaction_identifier", """{"kind": "u8", "value": 1}"""), ie("critical_extensions", list(ie("C1", list(r8))))),
+        )
+        val root = ie("LTE DL-DCCH-Message", list(ie("message", list(ie("C1", list(msg))))))
+        return """{"channel": "DL_DCCH", "pdu_hex": "", "ies": [$root]}"""
+    }
+
     @Test
     fun `reconfiguration is only kept when it is a handover`() {
-        assertNull(daemonEvent("lte_rrc_connection_reconfiguration", "RRC rrcConnectionReconfiguration (DL-DCCH)"))
+        assertNull(daemonEvent("lte_rrc_connection_reconfiguration", "RRC rrcConnectionReconfiguration (DL_DCCH)"))
         val lte = daemonEvent(
             "lte_rrc_connection_reconfiguration",
-            "RRC rrcConnectionReconfiguration (DL-DCCH)",
-            details = """{"channel": "DL-DCCH", "ies": [{"name": "mobilityControlInfo"}]}""",
+            "RRC rrcConnectionReconfiguration (DL_DCCH)",
+            details = lteReconfigDetails(list(ie("target_phys_cell_id", """{"kind": "u16", "value": 301}"""))),
         )
         assertEquals(SessionTimelineMapper.KIND_HANDOVER, lte?.kind)
+    }
+
+    @Test
+    fun `absent mobility control info serialised as null is not a handover`() {
+        assertNull(
+            daemonEvent(
+                "lte_rrc_connection_reconfiguration",
+                "RRC rrcConnectionReconfiguration (DL_DCCH)",
+                details = lteReconfigDetails(unknown),
+            ),
+        )
+        // Raw JSON null value (not wrapped in an IeValue) must not count either.
+        assertNull(
+            daemonEvent(
+                "lte_rrc_connection_reconfiguration",
+                "RRC rrcConnectionReconfiguration (DL_DCCH)",
+                details = "{\"ies\": [${ie("mobility_control_info", "null")}]}",
+            ),
+        )
+    }
+
+    @Test
+    fun `daemon handover flag marks an nr reconfiguration as handover`() {
+        // NR reconfigurationWithSync sits inside the masterCellGroup OCTET
+        // STRING the IE tree leaves as bytes; the daemon decodes it and
+        // sets details.handover.
+        val cellGroup = ie("master_cell_group", list(ie("[0]", "{\"kind\": \"u8\", \"value\": 171}")))
         val nr = daemonEvent(
             "nr_rrc_reconfiguration",
-            "NR RRC rrcReconfiguration (DL-DCCH)",
-            details = """{"ies": [{"name": "reconfigurationWithSync"}]}""",
+            "NR RRC rrcReconfiguration (DL_DCCH)",
+            details = "{\"channel\": \"DL_DCCH\", \"handover\": true, \"ies\": [$cellGroup]}",
+        )
+        assertEquals(SessionTimelineMapper.KIND_HANDOVER, nr?.kind)
+        assertNull(
+            daemonEvent(
+                "nr_rrc_reconfiguration",
+                "NR RRC rrcReconfiguration (DL_DCCH)",
+                details = "{\"channel\": \"DL_DCCH\", \"ies\": [$cellGroup]}",
+            ),
+        )
+    }
+
+    @Test
+    fun `present nr reconfiguration with sync ie is a handover`() {
+        val spCell = ie(
+            "sp_cell_config",
+            list(ie("reconfiguration_with_sync", list(ie("new_ue_identity", "{\"kind\": \"u16\", \"value\": 4660}")))),
+        )
+        val nr = daemonEvent(
+            "nr_rrc_reconfiguration",
+            "NR RRC rrcReconfiguration (DL_DCCH)",
+            details = "{\"ies\": [$spCell]}",
         )
         assertEquals(SessionTimelineMapper.KIND_HANDOVER, nr?.kind)
     }
@@ -93,9 +184,23 @@ class SessionTimelineMapperTest {
     }
 
     @Test
+    fun `nas registration mentioning imsi is not ims`() {
+        val ev = daemonEvent("nr5g_registration_request", "5GMM Registration request (IMSI)")
+        assertEquals("nr5g_registration_request", ev?.kind)
+        val reject = daemonEvent("lte_attach_reject", "EMM Attach reject (#2 IMSI unknown in HSS) registration", outcome = "failure")
+        assertEquals("lte_attach_reject", reject?.kind)
+    }
+
+    @Test
     fun `qmi real_ kinds unknown to the app enum keep their meaning`() {
-        assertEquals("rat_change", daemonEvent("real_rat_change", "RAT LTE -> ENDC")?.kind)
         assertEquals("band_change", daemonEvent("real_band_change", "Band 3 -> 7")?.kind)
+        assertEquals("plmn_change", daemonEvent("real_plmn_change", "PLMN 46000 -> 46001")?.kind)
+    }
+
+    @Test
+    fun `qmi rat and registration changes are left to the framework tracker`() {
+        assertNull(daemonEvent("real_rat_change", "RAT LTE -> ENDC"))
+        assertNull(daemonEvent("real_registration_state_change", "Registered -> Searching"))
     }
 
     @Test
@@ -261,6 +366,51 @@ class SessionTimelineMapperTest {
         assertNull(SessionTimelineMapper.refreshRateChange(1, 0, 120))
         assertNull(SessionTimelineMapper.refreshRateChange(1, 120, 0))
         assertEquals("120 Hz → 60 Hz", SessionTimelineMapper.refreshRateChange(1, 120, 60)!!.label)
+    }
+
+    @Test
+    fun `refresh rate debouncer primes on the first rate`() {
+        val d = RefreshRateDebouncer(minHoldMs = 2_000)
+        d.onSample(0, 120)
+        assertNull(d.onSettled(10_000))
+    }
+
+    @Test
+    fun `refresh rate that held is recorded at the time it first appeared`() {
+        val d = RefreshRateDebouncer(minHoldMs = 2_000)
+        d.onSample(0, 120)
+        d.onSample(1_000, 60)
+        assertNull(d.onSettled(2_500))
+        val ev = d.onSettled(3_000)!!
+        assertEquals(1_000L, ev.timestamp)
+        assertEquals("120 Hz → 60 Hz", ev.label)
+        // Committed: settling again emits nothing.
+        assertNull(d.onSettled(10_000))
+    }
+
+    @Test
+    fun `vrr bouncing between rates produces no markers`() {
+        val d = RefreshRateDebouncer(minHoldMs = 2_000)
+        d.onSample(0, 120)
+        d.onSample(1_000, 60)
+        d.onSample(2_000, 120)
+        assertNull(d.onSettled(5_000))
+        d.onSample(6_000, 60)
+        d.onSample(7_000, 90)
+        // 90 replaced 60 as the pending rate; its hold starts at 7 s.
+        assertNull(d.onSettled(8_500))
+        val ev = d.onSettled(9_000)!!
+        assertEquals(7_000L, ev.timestamp)
+        assertEquals("120 Hz → 90 Hz", ev.label)
+    }
+
+    @Test
+    fun `invalid refresh rate samples are ignored`() {
+        val d = RefreshRateDebouncer(minHoldMs = 2_000)
+        d.onSample(0, 0)
+        d.onSample(1_000, 120)
+        d.onSample(2_000, 0)
+        assertNull(d.onSettled(10_000))
     }
 
     // ---- Axis ----------------------------------------------------------------

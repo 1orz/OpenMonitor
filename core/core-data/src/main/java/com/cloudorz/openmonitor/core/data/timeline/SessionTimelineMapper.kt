@@ -6,8 +6,12 @@ import com.cloudorz.openmonitor.core.model.signal.Cell
 import com.cloudorz.openmonitor.core.model.signal.CellularSnapshot
 import com.cloudorz.openmonitor.core.model.signal.ServingState
 import com.cloudorz.openmonitor.core.model.thermal.ThermalThrottleLevel
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
 
@@ -38,10 +42,12 @@ object SessionTimelineMapper {
     private const val MAX_LABEL_LENGTH = 120
 
     /**
-     * Daemon kinds that fire continuously while connected (measurement
-     * reports, SIBs, paging, capability / security handshakes, the
-     * request/complete half of a pair). They would bury the chart in
-     * markers, so they only make the timeline when they report a failure.
+     * Daemon kinds that fire continuously while connected or on every
+     * idle ↔ connected cycle (measurement reports, SIBs, paging, capability
+     * / security handshakes, RRC setup / release, TAU, bearer and PDU
+     * session set-up, the request/complete half of a pair, QMI signal
+     * drop / recover). They would bury the chart in markers, so they only
+     * make the timeline when they report a failure.
      */
     private val NOISY_DAEMON_KINDS = setOf(
         "lte_rrc_measurement_report",
@@ -55,8 +61,12 @@ object SessionTimelineMapper {
         "lte_rrc_security_mode_command",
         "nr_rrc_security_mode_command",
         "lte_rrc_connection_request",
+        "lte_rrc_connection_setup",
         "lte_rrc_connection_setup_complete",
+        "lte_rrc_connection_release",
+        "nr_rrc_setup",
         "nr_rrc_setup_complete",
+        "nr_rrc_release",
         "nr_rrc_reconfiguration_complete",
         "lte_security_mode_command",
         "lte_security_mode_complete",
@@ -73,8 +83,34 @@ object SessionTimelineMapper {
         "lte_esm_information_response",
         "lte_service_request",
         "nr5g_service_request",
+        "lte_tracking_area_update_request",
+        "lte_tracking_area_update_accept",
+        "lte_pdn_connectivity_request",
+        "lte_activate_default_bearer_request",
+        "lte_activate_default_bearer_accept",
+        "lte_activate_dedicated_bearer_request",
+        "lte_activate_dedicated_bearer_accept",
+        "nr5g_pdu_session_establish_request",
+        "nr5g_pdu_session_establish_accept",
+        "nr5g_pdu_session_modification_request",
+        "nr5g_pdu_session_release_request",
+        "nr5g_pdu_session_release_accept",
+        "nr5g_configuration_update_command",
+        "nr5g_configuration_update_complete",
+        "real_signal_drop",
+        "real_signal_recover",
         "other_rrc",
         "other_nas",
+    )
+
+    /**
+     * QMI (Path-B) diffs the framework tracker already records in every
+     * mode — RAT changes and registration / no-service transitions. Keeping
+     * both would put two markers on the chart for one event.
+     */
+    private val DUPLICATE_DAEMON_KINDS = setOf(
+        "real_rat_change",
+        "real_registration_state_change",
     )
 
     private val RECONFIGURATION_KINDS = setOf(
@@ -83,10 +119,14 @@ object SessionTimelineMapper {
     )
 
     /**
-     * IE names that mark an RRC reconfiguration as a handover: LTE carries
-     * `mobilityControlInfo`, NR carries `reconfigurationWithSync`.
+     * IE names (Hampi's snake_case field names, as the daemon's IE walker
+     * emits them) that mark an RRC reconfiguration as a handover: LTE
+     * carries `mobilityControlInfo`, NR `reconfigurationWithSync`.
      */
-    private val HANDOVER_IE_MARKERS = listOf("mobilityControlInfo", "reconfigurationWithSync")
+    private val HANDOVER_IE_NAMES = setOf("mobility_control_info", "reconfiguration_with_sync")
+
+    /** Word-boundary "IMS" so "IMSI" in a NAS summary doesn't match. */
+    private val IMS_WORD = Regex("""\bims\b""")
 
     // ---- Daemon cellular events ---------------------------------------------
 
@@ -136,20 +176,49 @@ object SessionTimelineMapper {
         // Re-establishment has no dedicated EventKind; the daemon files it
         // under other_rrc with the message name in the summary.
         if ("reestablishment" in lower) return KIND_RRC_REESTABLISHMENT
-        if ("ims" in lower && "regist" in lower) return KIND_IMS_REGISTRATION
+        if ("regist" in lower && IMS_WORD.containsMatchIn(lower)) return KIND_IMS_REGISTRATION
         if (kind in RECONFIGURATION_KINDS) {
             return if (isHandover(details)) KIND_HANDOVER else null
         }
-        // Path-B QMI state diffs: real_rat_change → rat_change etc.
+        if (kind in DUPLICATE_DAEMON_KINDS) return null
+        if (kind in NOISY_DAEMON_KINDS) {
+            return if (outcome == "failure") kind.removePrefix("real_") else null
+        }
+        // Path-B QMI state diffs: real_band_change → band_change etc.
         if (kind.startsWith("real_")) return kind.removePrefix("real_")
-        if (kind in NOISY_DAEMON_KINDS) return if (outcome == "failure") kind else null
         return kind
     }
 
-    private fun isHandover(details: JsonObject?): Boolean {
+    /**
+     * The daemon flags handovers as `details.handover = true` (it decodes
+     * NR's CellGroupConfig containers, which the IE tree leaves as bytes).
+     * Without the flag, walk `details.ies` for a handover IE whose value is
+     * present: an absent OPTIONAL is serialised as `null` and still emitted
+     * as an IE with an `unknown` value, so the bare name proves nothing.
+     */
+    internal fun isHandover(details: JsonObject?): Boolean {
         if (details == null) return false
-        val text = details.toString()
-        return HANDOVER_IE_MARKERS.any { it in text }
+        if ((details["handover"] as? JsonPrimitive)?.booleanOrNull == true) return true
+        return hasPresentIe(details["ies"], HANDOVER_IE_NAMES)
+    }
+
+    private fun hasPresentIe(element: JsonElement?, names: Set<String>): Boolean {
+        val ies = element as? JsonArray ?: return false
+        for (item in ies) {
+            val ie = item as? JsonObject ?: continue
+            val value = ie["value"]
+            val name = ie.primitive("name")?.contentOrNull
+            if (name != null && name in names && isPresentValue(value)) return true
+            // Nested IEs live under value = {"kind": "list", "entries": [...]}.
+            if (value is JsonObject && hasPresentIe(value["entries"], names)) return true
+        }
+        return false
+    }
+
+    private fun isPresentValue(value: JsonElement?): Boolean = when (value) {
+        null, JsonNull -> false
+        is JsonObject -> value.primitive("kind")?.contentOrNull != "unknown"
+        else -> true
     }
 
     private fun JsonObject.primitive(key: String): JsonPrimitive? = this[key] as? JsonPrimitive
@@ -370,6 +439,51 @@ class CellularTimelineTracker {
             lastCellLabel = state.cellLabel
         }
         return out
+    }
+}
+
+/**
+ * Debounces display refresh-rate samples: LTPO / VRR panels can bounce
+ * (120 → 60 → 120 Hz) every second, which would put a marker on every poll.
+ * A new rate only becomes a transition once it has held for [minHoldMs];
+ * the event is stamped when the rate first appeared. Feed every observed
+ * rate to [onSample], then call [onSettled] once the hold time has passed
+ * without a newer sample. The first rate only primes the debouncer.
+ */
+class RefreshRateDebouncer(private val minHoldMs: Long = DEFAULT_MIN_HOLD_MS) {
+    companion object {
+        const val DEFAULT_MIN_HOLD_MS = 2_000L
+    }
+
+    private var committedHz: Int? = null
+    private var pendingHz: Int? = null
+    private var pendingSince = 0L
+
+    fun onSample(timestamp: Long, hz: Int) {
+        if (hz <= 0) return
+        if (committedHz == null) {
+            committedHz = hz
+            return
+        }
+        when (hz) {
+            // Bounced back before the new rate settled: no transition.
+            committedHz -> pendingHz = null
+            pendingHz -> Unit
+            else -> {
+                pendingHz = hz
+                pendingSince = timestamp
+            }
+        }
+    }
+
+    /** The settled transition, or null while nothing pending has held long enough. */
+    fun onSettled(now: Long): SessionTimelineEvent? {
+        val pending = pendingHz ?: return null
+        if (now - pendingSince < minHoldMs) return null
+        val event = SessionTimelineMapper.refreshRateChange(pendingSince, committedHz, pending)
+        committedHz = pending
+        pendingHz = null
+        return event
     }
 }
 
