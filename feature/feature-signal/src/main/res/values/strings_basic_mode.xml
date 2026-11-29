@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="signal_basic_ca_framework_note">Framework estimate — carrier count and bandwidths from Android APIs; per-carrier PCI / band only where the modem reports them</string>
+    <string name="signal_basic_field_endc">EN-DC (5G NSA)</string>
+    <string name="signal_basic_field_display_network">Network icon</string>
+    <string name="signal_basic_value_yes">Yes</string>
+    <string name="signal_basic_value_no">No</string>
+</resources>

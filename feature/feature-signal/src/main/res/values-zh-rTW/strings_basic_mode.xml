@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="signal_basic_ca_framework_note">系統介面估算 — 載波數量與頻寬來自 Android API，單載波 PCI / 頻段僅在基頻回報時顯示</string>
+    <string name="signal_basic_field_endc">EN-DC (5G NSA)</string>
+    <string name="signal_basic_field_display_network">網路圖示</string>
+    <string name="signal_basic_value_yes">是</string>
+    <string name="signal_basic_value_no">否</string>
+</resources>

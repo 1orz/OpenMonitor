@@ -22,4 +22,15 @@ data class SourceCapability(
     val canSetPreferredNetworkType: Boolean = false,
     val canReadModemDiag: Boolean = false,
     val canLockBand: Boolean = false,
+    /**
+     * True when the CA matrix / EN-DC flags come from public framework APIs
+     * (ServiceState.getCellBandwidths, CellInfo connection status,
+     * TelephonyDisplayInfo) rather than `dumpsys`. The data is a summary:
+     * carrier count, bandwidths and whatever the modem reports for
+     * secondary-serving cells — no per-CC PCI list. UI labels it as a
+     * framework estimate.
+     */
+    val caFromFramework: Boolean = false,
+    /** TelephonyDisplayInfo (5G NSA / 5G+ / LTE-CA icon state), API 30+. */
+    val canReadDisplayInfo: Boolean = false,
 )

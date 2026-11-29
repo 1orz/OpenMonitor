@@ -14,6 +14,20 @@ data class TelephonyAugmentation(
     val physicalChannels: List<PhysicalChannelConfig> = emptyList(),
     val cellBandwidthsKhz: List<Int> = emptyList(),
     val lastUpdateMs: Long = 0L,
+    /**
+     * True when this was derived from public framework APIs
+     * (ServiceState.getCellBandwidths, CellInfo connection status,
+     * TelephonyDisplayInfo) instead of `dumpsys`: a summary that may lack
+     * per-carrier PCI / band and whose padding carriers only carry a
+     * bandwidth. UI should label it as an estimate.
+     */
+    val fromFramework: Boolean = false,
+    /**
+     * `TelephonyDisplayInfo.getOverrideNetworkType()` label (e.g. "NR_NSA",
+     * "NR_ADVANCED", "LTE_CA") — the status-bar icon state. Null when not
+     * reported (API 29 or no callback yet).
+     */
+    val displayOverride: String? = null,
 )
 
 enum class NrFrequencyRange {

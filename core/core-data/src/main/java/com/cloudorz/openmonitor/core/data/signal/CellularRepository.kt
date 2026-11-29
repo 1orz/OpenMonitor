@@ -2,17 +2,20 @@
 
 package com.cloudorz.openmonitor.core.data.signal
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Process
 import android.os.StatFs
+import android.telephony.CellIdentityLte
 import android.telephony.CellIdentityNr
 import android.telephony.CellInfo
 import android.telephony.CellInfoGsm
@@ -26,11 +29,13 @@ import android.telephony.SignalStrength
 import android.telephony.SubscriptionInfo
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyCallback
+import android.telephony.TelephonyDisplayInfo
 import android.telephony.TelephonyManager
 import android.util.DisplayMetrics
 import android.view.Display
 import android.view.WindowManager
 import androidx.annotation.RequiresApi
+import androidx.core.content.ContextCompat
 import com.cloudorz.openmonitor.core.common.PermissionManager
 import com.cloudorz.openmonitor.core.common.logging.Log
 import com.cloudorz.openmonitor.core.data.RefreshIntervalProvider
@@ -39,6 +44,7 @@ import com.cloudorz.openmonitor.core.model.signal.BasebandAugmentation
 import com.cloudorz.openmonitor.core.model.signal.Cell
 import com.cloudorz.openmonitor.core.model.signal.CellularSnapshot
 import com.cloudorz.openmonitor.core.model.signal.DeviceInfo
+import com.cloudorz.openmonitor.core.model.signal.RatType
 import com.cloudorz.openmonitor.core.model.signal.ServingState
 import com.cloudorz.openmonitor.core.model.signal.Slot
 import com.cloudorz.openmonitor.core.model.signal.SourceCapability
@@ -298,22 +304,57 @@ class CellularRepository @Inject constructor(
     @SuppressLint("MissingPermission")
     private fun attachListener(state: SubState) {
         val tm = telephonyService.managerFor(state.subId)
+        val hasFineLocation = hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)
         try {
             if (Build.VERSION.SDK_INT >= 31) {
-                val callback = SubTelephonyCallback(state)
-                tm.registerTelephonyCallback(callbackExecutor, callback)
-                state.callback = callback
+                // CellInfoListener needs ACCESS_FINE_LOCATION; registering it
+                // without the grant throws and used to drop the *whole*
+                // callback (service state + signal strength included). Fall
+                // back to the location-free set instead.
+                val callback: TelephonyCallback = if (hasFineLocation) {
+                    SubTelephonyCallbackWithCellInfo(state)
+                } else {
+                    SubTelephonyCallback(state)
+                }
+                try {
+                    tm.registerTelephonyCallback(callbackExecutor, callback)
+                    state.callback = callback
+                } catch (e: SecurityException) {
+                    if (callback !is SubTelephonyCallbackWithCellInfo) throw e
+                    Log.w(TAG, "CellInfo callback denied for subId=${state.subId}; retrying without it", e)
+                    val reduced = SubTelephonyCallback(state)
+                    tm.registerTelephonyCallback(callbackExecutor, reduced)
+                    state.callback = reduced
+                }
             } else {
                 val listener = SubPhoneStateListener(state)
-                @Suppress("DEPRECATION")
-                tm.listen(
-                    listener,
-                    PhoneStateListener.LISTEN_SERVICE_STATE or
-                        PhoneStateListener.LISTEN_SIGNAL_STRENGTHS or
-                        PhoneStateListener.LISTEN_CELL_INFO or
-                        PhoneStateListener.LISTEN_CELL_LOCATION or
-                        PhoneStateListener.LISTEN_CALL_STATE,
-                )
+                // Q/R: LISTEN_CELL_INFO / LISTEN_CELL_LOCATION need
+                // ACCESS_FINE_LOCATION and LISTEN_DISPLAY_INFO_CHANGED (R)
+                // needs READ_PHONE_STATE. listen() throws for the whole mask
+                // when any flag is denied, so only ask for what's granted and
+                // retry with the permission-free core on SecurityException.
+                val coreMask = PhoneStateListener.LISTEN_SERVICE_STATE or
+                    PhoneStateListener.LISTEN_SIGNAL_STRENGTHS or
+                    PhoneStateListener.LISTEN_CALL_STATE
+                var mask = coreMask
+                if (hasFineLocation) {
+                    mask = mask or PhoneStateListener.LISTEN_CELL_INFO or
+                        PhoneStateListener.LISTEN_CELL_LOCATION
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                    hasPermission(Manifest.permission.READ_PHONE_STATE)
+                ) {
+                    mask = mask or PhoneStateListener.LISTEN_DISPLAY_INFO_CHANGED
+                }
+                try {
+                    @Suppress("DEPRECATION")
+                    tm.listen(listener, mask)
+                } catch (e: SecurityException) {
+                    if (mask == coreMask) throw e
+                    Log.w(TAG, "listen(mask=$mask) denied for subId=${state.subId}; retrying core flags", e)
+                    @Suppress("DEPRECATION")
+                    tm.listen(listener, coreMask)
+                }
                 state.legacyListener = listener
             }
         } catch (e: SecurityException) {
@@ -322,6 +363,9 @@ class CellularRepository @Inject constructor(
             Log.w(TAG, "attachListener failed for subId=${state.subId}", e)
         }
     }
+
+    private fun hasPermission(permission: String): Boolean =
+        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
     private fun detachListener(state: SubState) {
         val tm = telephonyService.managerFor(state.subId)
@@ -437,10 +481,14 @@ class CellularRepository @Inject constructor(
         val activeIndex = slots.indexOfFirst { it.isDataSlot == 1 }.takeIf { it >= 0 } ?: 0
         // dumpsys prints one block per phone; show the active slot's block.
         // No fallback to another phone's block — that would mislabel CA/NR.
-        val augmentation = lastAugmentations?.let { byPhone ->
+        val dumpsysAugmentation = lastAugmentations?.let { byPhone ->
             sortedStates.getOrNull(activeIndex)?.let { byPhone[it.simSlotIndex] }
                 ?: byPhone.values.singleOrNull()
         }
+        // BASIC (or a dumpsys miss): summarise CA / EN-DC from the public
+        // framework APIs so the CA panel and 5G NSA flag aren't empty.
+        val augmentation = dumpsysAugmentation
+            ?: sortedStates.getOrNull(activeIndex)?.let { frameworkAugmentation(it) }
         val mode = permissionManager.currentMode.value
 
         val device = if (refreshDevice || cachedDeviceInfo == null) {
@@ -531,6 +579,68 @@ class CellularRepository @Inject constructor(
             servingFromFallback = fromFallback && servingState != ServingState.REGISTERED,
         )
     }
+
+    /**
+     * Root-free CA / EN-DC summary for one subscription — see
+     * [FrameworkTelephonyMapper]. Null when the framework reported nothing
+     * useful (API 29 with no bandwidth list or secondary cells).
+     */
+    private fun frameworkAugmentation(state: SubState): TelephonyAugmentation? {
+        val bandwidths = runCatching {
+            state.serviceState?.cellBandwidths?.toList()
+        }.getOrNull().orEmpty()
+        val carriers = state.cellInfoCache.orEmpty().mapNotNull { carrierInput(it) }
+        return FrameworkTelephonyMapper.map(
+            overrideNetworkType = state.overrideNetworkType,
+            cellBandwidthsKhz = bandwidths,
+            carriers = carriers,
+            nowMs = System.currentTimeMillis(),
+        )
+    }
+
+    private fun carrierInput(ci: CellInfo): FrameworkTelephonyMapper.CarrierInput? {
+        val status = ci.cellConnectionStatus
+        if (status != FrameworkTelephonyMapper.CONNECTION_PRIMARY_SERVING &&
+            status != FrameworkTelephonyMapper.CONNECTION_SECONDARY_SERVING
+        ) {
+            return null
+        }
+        return when (ci) {
+            is CellInfoLte -> {
+                val id: CellIdentityLte = ci.cellIdentity
+                FrameworkTelephonyMapper.CarrierInput(
+                    rat = RatType.LTE,
+                    connectionStatus = status,
+                    pci = id.pci.validOrNull(),
+                    arfcn = id.earfcn.validOrNull(),
+                    band = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        id.bands.firstOrNull()?.validOrNull()
+                    } else {
+                        null
+                    },
+                    bandwidthKhz = id.bandwidth.validOrNull()?.takeIf { it > 0 },
+                )
+            }
+            is CellInfoNr -> {
+                val id = ci.cellIdentity as? CellIdentityNr ?: return null
+                FrameworkTelephonyMapper.CarrierInput(
+                    rat = RatType.NR,
+                    connectionStatus = status,
+                    pci = id.pci.validOrNull(),
+                    arfcn = id.nrarfcn.validOrNull(),
+                    band = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        id.bands.firstOrNull()?.validOrNull()
+                    } else {
+                        null
+                    },
+                )
+            }
+            else -> null
+        }
+    }
+
+    /** CellIdentity getters return Int.MAX_VALUE (CellInfo.UNAVAILABLE) when unknown. */
+    private fun Int.validOrNull(): Int? = takeIf { it != Int.MAX_VALUE && it >= 0 }
 
     /**
      * Comparable signal magnitude (dBm-ish; higher = stronger) drawn from the
@@ -828,6 +938,8 @@ class CellularRepository @Inject constructor(
         @Volatile var perSubCellInfoAtMs: Long = 0L
         @Volatile var serviceState: ServiceState? = null
         @Volatile var signalStrength: SignalStrength? = null
+        /** TelephonyDisplayInfo.getOverrideNetworkType() (API 30+); null until reported. */
+        @Volatile var overrideNetworkType: Int? = null
 
         var callback: TelephonyCallback? = null
         var legacyListener: PhoneStateListener? = null
@@ -843,17 +955,17 @@ class CellularRepository @Inject constructor(
         }
     }
 
+    /**
+     * Location-free callback set: service state, signal strength and the
+     * TelephonyDisplayInfo icon state (no permission needed when targeting
+     * S+). Registered on its own when ACCESS_FINE_LOCATION is missing.
+     */
     @RequiresApi(Build.VERSION_CODES.S)
-    private inner class SubTelephonyCallback(val state: SubState) :
+    private open inner class SubTelephonyCallback(val state: SubState) :
         TelephonyCallback(),
-        TelephonyCallback.CellInfoListener,
         TelephonyCallback.ServiceStateListener,
-        TelephonyCallback.SignalStrengthsListener {
-
-        override fun onCellInfoChanged(cellInfo: MutableList<CellInfo>) {
-            state.setPerSubCellInfo(cellInfo.toList())
-            emitSnapshot()
-        }
+        TelephonyCallback.SignalStrengthsListener,
+        TelephonyCallback.DisplayInfoListener {
 
         override fun onServiceStateChanged(serviceState: ServiceState) {
             state.serviceState = serviceState
@@ -862,6 +974,23 @@ class CellularRepository @Inject constructor(
 
         override fun onSignalStrengthsChanged(signalStrength: SignalStrength) {
             state.signalStrength = signalStrength
+            emitSnapshot()
+        }
+
+        override fun onDisplayInfoChanged(telephonyDisplayInfo: TelephonyDisplayInfo) {
+            state.overrideNetworkType = telephonyDisplayInfo.overrideNetworkType
+            emitSnapshot()
+        }
+    }
+
+    /** Full set: adds CellInfoListener (requires ACCESS_FINE_LOCATION). */
+    @RequiresApi(Build.VERSION_CODES.S)
+    private inner class SubTelephonyCallbackWithCellInfo(state: SubState) :
+        SubTelephonyCallback(state),
+        TelephonyCallback.CellInfoListener {
+
+        override fun onCellInfoChanged(cellInfo: MutableList<CellInfo>) {
+            state.setPerSubCellInfo(cellInfo.toList())
             emitSnapshot()
         }
     }
@@ -889,6 +1018,14 @@ class CellularRepository @Inject constructor(
             state.signalStrength = signalStrength
             emitSnapshot()
         }
+
+        // Only delivered on API 30 (LISTEN_DISPLAY_INFO_CHANGED is added to
+        // the mask there); API 31+ uses SubTelephonyCallback instead.
+        @RequiresApi(Build.VERSION_CODES.R)
+        override fun onDisplayInfoChanged(telephonyDisplayInfo: TelephonyDisplayInfo) {
+            state.overrideNetworkType = telephonyDisplayInfo.overrideNetworkType
+            emitSnapshot()
+        }
     }
 
     companion object {
@@ -905,46 +1042,63 @@ class CellularRepository @Inject constructor(
          * pulls in TelephonyManager and SubscriptionManager).
          */
         fun capabilityFor(mode: PrivilegeMode, sdk: Int): SourceCapability = when (mode) {
+            // BASIC: no dumpsys, but the public framework still yields a CA
+            // summary (ServiceState.getCellBandwidths + SECONDARY_SERVING
+            // cells, API 28+) and, from API 30, the TelephonyDisplayInfo
+            // 5G NSA / 5G+ state used as the EN-DC indicator.
             PrivilegeMode.BASIC -> SourceCapability(
                 canReadServingCells = true,
                 canReadNeighbors = true,
                 canReadBasebandVersion = true,
+                canReadCarrierAggregationMatrix = true,
+                canReadEndcStatus = sdk >= Build.VERSION_CODES.R,
+                caFromFramework = true,
+                canReadDisplayInfo = sdk >= Build.VERSION_CODES.R,
             )
             PrivilegeMode.ADB -> SourceCapability(
                 canReadServingCells = true,
                 canReadNeighbors = true,
                 canReadNrFrequencyRange = sdk >= Build.VERSION_CODES.R,
-                canReadCarrierAggregationMatrix = sdk >= Build.VERSION_CODES.R,
+                // dumpsys CA matrix from R; below that the framework summary.
+                canReadCarrierAggregationMatrix = true,
+                caFromFramework = sdk < Build.VERSION_CODES.R,
                 canReadEndcStatus = sdk >= Build.VERSION_CODES.R,
                 canReadFullServiceState = false,
                 canReadImeiPerSlot = false,
                 canReadBasebandVersion = true,
                 canReadVolteStatus = sdk >= Build.VERSION_CODES.Q,
                 canSetPreferredNetworkType = false,
+                canReadDisplayInfo = sdk >= Build.VERSION_CODES.R,
             )
             PrivilegeMode.SHIZUKU -> SourceCapability(
                 canReadServingCells = true,
                 canReadNeighbors = true,
                 canReadNrFrequencyRange = sdk >= Build.VERSION_CODES.R,
-                canReadCarrierAggregationMatrix = sdk >= Build.VERSION_CODES.R,
+                // dumpsys CA matrix from R; below that the framework summary.
+                canReadCarrierAggregationMatrix = true,
+                caFromFramework = sdk < Build.VERSION_CODES.R,
                 canReadEndcStatus = sdk >= Build.VERSION_CODES.R,
                 canReadFullServiceState = sdk >= Build.VERSION_CODES.P,
                 canReadImeiPerSlot = sdk >= Build.VERSION_CODES.O,
                 canReadBasebandVersion = true,
                 canReadVolteStatus = sdk >= Build.VERSION_CODES.Q,
                 canSetPreferredNetworkType = false,
+                canReadDisplayInfo = sdk >= Build.VERSION_CODES.R,
             )
             PrivilegeMode.ROOT -> SourceCapability(
                 canReadServingCells = true,
                 canReadNeighbors = true,
                 canReadNrFrequencyRange = sdk >= Build.VERSION_CODES.R,
-                canReadCarrierAggregationMatrix = sdk >= Build.VERSION_CODES.R,
+                // dumpsys CA matrix from R; below that the framework summary.
+                canReadCarrierAggregationMatrix = true,
+                caFromFramework = sdk < Build.VERSION_CODES.R,
                 canReadEndcStatus = sdk >= Build.VERSION_CODES.R,
                 canReadFullServiceState = sdk >= Build.VERSION_CODES.P,
                 canReadImeiPerSlot = sdk >= Build.VERSION_CODES.O,
                 canReadBasebandVersion = true,
                 canReadVolteStatus = true,
                 canSetPreferredNetworkType = true,
+                canReadDisplayInfo = sdk >= Build.VERSION_CODES.R,
             )
         }
     }

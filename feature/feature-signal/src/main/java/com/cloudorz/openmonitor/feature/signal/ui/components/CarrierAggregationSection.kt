@@ -32,8 +32,9 @@ import com.cloudorz.openmonitor.feature.signal.R
  * state, DL bandwidth, UL state, UL bandwidth, freq range).
  *
  * The data source is the dumpsys-parsed [SourceCapability.canReadCarrierAggregationMatrix];
- * Basic mode renders a locked placeholder, ADB / Shizuku / Root render the
- * full panel.
+ * ADB / Shizuku / Root render the full panel. Basic mode (and pre-R devices)
+ * render the framework-API summary with an "estimate" caption when
+ * [fromFramework] is set.
  */
 @Composable
 fun CarrierAggregationSection(
@@ -41,6 +42,7 @@ fun CarrierAggregationSection(
     capability: SourceCapability?,
     modifier: Modifier = Modifier,
     syntheticPrimaryOnly: Boolean = false,
+    fromFramework: Boolean = false,
 ) {
     val canRead = capability?.canReadCarrierAggregationMatrix == true
     // When the carrier list was synthesised from the serving cell (the device
@@ -59,9 +61,15 @@ fun CarrierAggregationSection(
             !canRead -> LockedSectionPlaceholder(requiredMode = PrivilegeMode.ADB)
             channels.isEmpty() -> LockedSectionPlaceholder(empty = true)
             else -> Column(modifier = Modifier.fillMaxWidth()) {
-                if (syntheticPrimaryOnly) {
+                if (syntheticPrimaryOnly || fromFramework) {
                     Text(
-                        text = stringResource(R.string.signal_ca_primary_only_note),
+                        text = stringResource(
+                            if (syntheticPrimaryOnly) {
+                                R.string.signal_ca_primary_only_note
+                            } else {
+                                R.string.signal_basic_ca_framework_note
+                            },
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(MaterialTheme.colorScheme.surface)
