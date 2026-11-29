@@ -76,6 +76,30 @@ data class MonitorSnapshot(
      * stale thread samples after a pid switch.
      */
     val threadsOfPid: Int? = null,
+    // ---- BASIC-mode (framework API) fields -------------------------------
+    // Filled by BasicModeSnapshotSource when no daemon is running. All are
+    // nullable / defaulted so the daemon adapter path is unaffected.
+    /**
+     * `PowerManager.getCurrentThermalStatus()` (THERMAL_STATUS_* 0..6).
+     * `null` when the platform didn't report one.
+     */
+    val thermalStatus: Int? = null,
+    /**
+     * `PowerManager.getThermalHeadroom(0)` — normalised, 1.0 == SEVERE
+     * throttling. Not a temperature. `null` when unsupported / NaN.
+     */
+    val thermalHeadroom: Float? = null,
+    /**
+     * True when [cpuLoadPercent] / [cpuCoreLoads] are an estimate (cpuidle
+     * residency or cur/max frequency ratio) rather than `/proc/stat` deltas.
+     */
+    val cpuLoadEstimated: Boolean = false,
+    /** With [cpuLoadEstimated]: true when the estimate is the cur/max frequency ratio. */
+    val cpuLoadFromFreqRatio: Boolean = false,
+    /** True when [gpuLoadPercent] came from GPU headroom or a best-effort sysfs probe. */
+    val gpuLoadEstimated: Boolean = false,
+    /** Live panel refresh rate of the default display (Hz). */
+    val displayRefreshHz: Float? = null,
     val daemonRunner: String = "",  // "root" | "shell" | "" (non-daemon path)
     val timestamp: Long = System.currentTimeMillis(),
 ) {

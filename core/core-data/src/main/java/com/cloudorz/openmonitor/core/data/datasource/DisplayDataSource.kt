@@ -2,13 +2,23 @@ package com.cloudorz.openmonitor.core.data.datasource
 
 import android.content.Context
 import android.hardware.display.DisplayManager
+import android.os.Build
 import android.util.DisplayMetrics
 import android.view.Display
+import androidx.annotation.RequiresApi
 import com.cloudorz.openmonitor.core.common.SysfsReader
 import com.cloudorz.openmonitor.core.model.display.DisplayInfo
 import com.cloudorz.openmonitor.core.model.display.DisplayMode
+import com.cloudorz.openmonitor.core.model.display.LiveDisplayState
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -113,6 +123,56 @@ class DisplayDataSource @Inject constructor(
             panelName = panelName,
             displayName = displayName,
         )
+    }
+
+    /**
+     * Live panel refresh rate (+ HDR/SDR ratio on API 34+, ARR flag on API
+     * 36+) for the default display. Polled rather than driven by
+     * DisplayListener: LTPO rate changes don't reliably fire
+     * onDisplayChanged for third-party apps on newer releases, and a 1 s
+     * `Display` read is cheap.
+     */
+    fun observeLiveDisplay(periodMs: Long = 1_000L): Flow<LiveDisplayState> = flow {
+        val displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+        while (currentCoroutineContext().isActive) {
+            val display = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
+            if (display != null) emit(readLiveState(display))
+            delay(periodMs)
+        }
+    }.distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    private fun readLiveState(display: Display): LiveDisplayState {
+        val maxRate = display.supportedModes.maxOfOrNull { it.refreshRate } ?: display.refreshRate
+        val hdrSdr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            readHdrSdrRatioApi34(display)
+        } else {
+            null
+        }
+        val arr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+            readArrSupportApi36(display)
+        } else {
+            null
+        }
+        return LiveDisplayState(
+            refreshRateHz = display.refreshRate,
+            maxRefreshRateHz = maxRate,
+            hdrSdrRatio = hdrSdr,
+            hasArrSupport = arr,
+        )
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun readHdrSdrRatioApi34(display: Display): Float? = try {
+        if (display.isHdrSdrRatioAvailable) display.hdrSdrRatio.takeIf { it.isFinite() } else null
+    } catch (_: Exception) {
+        null
+    }
+
+    @RequiresApi(Build.VERSION_CODES.BAKLAVA)
+    private fun readArrSupportApi36(display: Display): Boolean? = try {
+        display.hasArrSupport()
+    } catch (_: Exception) {
+        null
     }
 
     /** Read display panel name from sysfs or system property. */

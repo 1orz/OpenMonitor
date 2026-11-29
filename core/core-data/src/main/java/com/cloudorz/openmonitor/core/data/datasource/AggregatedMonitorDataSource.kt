@@ -18,6 +18,7 @@ import javax.inject.Singleton
 class AggregatedMonitorDataSource @Inject constructor(
     private val daemonClient: DaemonClient,
     private val monitorDataSource: MonitorDataSource,
+    private val basicModeSnapshotSource: BasicModeSnapshotSource,
     @param:ApplicationContext private val context: Context,
 ) {
     companion object {
@@ -43,16 +44,24 @@ class AggregatedMonitorDataSource @Inject constructor(
             }
         }
 
-        // BASIC fallback (no daemon): the CPU / GPU sysfs paths we used to
-        // poll are blocked by SELinux on Android 13+ without a helper, so
-        // they'd just log denial every tick. Reuse whatever the most recent
-        // daemon snapshot already gave us (via MonitorDataSource), and fall
-        // back to the Android framework APIs that still work (battery
-        // current). Missing fields render as "needs root / Shizuku" hints.
+        // BASIC fallback (no daemon): MonitorDataSource.latestSnapshot() now
+        // returns BasicModeSnapshotSource's framework-API snapshot (battery,
+        // memory, cpu-freq + load estimate, GPU estimate, thermal status /
+        // headroom) while that ticker runs. If nothing is ticking (widget /
+        // notification refresh with no UI subscribed), build one on demand
+        // so callers don't get a mostly-null object.
         val latest = monitorDataSource.latestSnapshot()
+            ?: runCatching { basicModeSnapshotSource.snapshotOnce() }
+                .onFailure { Log.d(TAG, "basic snapshotOnce failed", it) }
+                .getOrNull()
+        if (latest != null) {
+            return if (latest.batteryCurrentMa == null || latest.batteryCurrentMa == 0) {
+                latest.copy(batteryCurrentMa = getBatteryCurrentFromApi(), fpsData = null)
+            } else {
+                latest.copy(fpsData = null)
+            }
+        }
         return MonitorSnapshot(
-            cpuTempCelsius = latest?.cpuTempCelsius,
-            gpuTempCelsius = latest?.gpuTempCelsius,
             batteryCurrentMa = getBatteryCurrentFromApi(),
             fpsData = null,
         )

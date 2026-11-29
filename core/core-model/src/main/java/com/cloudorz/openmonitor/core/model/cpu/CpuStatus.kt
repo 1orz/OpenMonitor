@@ -32,6 +32,17 @@ data class CpuGlobalStatus(
     val socInfo: SocInfo = SocInfo(),
     val cpuFeatures: List<String> = emptyList(),
     val rawCpuInfo: String = "",
+    /**
+     * True when [totalLoadPercent] / per-core loads are a BASIC-mode estimate
+     * (cpuidle residency or frequency ratio), not `/proc/stat` deltas.
+     */
+    val isLoadEstimated: Boolean = false,
+    /** True when the estimate is the cur/max frequency ratio (weakest proxy). */
+    val isLoadFrequencyRatio: Boolean = false,
+    /** `PowerManager` throttling status (THERMAL_STATUS_*), null when unknown. */
+    val thermalStatus: Int? = null,
+    /** `PowerManager.getThermalHeadroom(0)`; 1.0 == SEVERE. */
+    val thermalHeadroom: Float? = null,
 ) {
     val coreCount: Int
         get() = cores.size

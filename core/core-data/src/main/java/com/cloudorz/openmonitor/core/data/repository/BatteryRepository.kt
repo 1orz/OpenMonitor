@@ -2,6 +2,7 @@ package com.cloudorz.openmonitor.core.data.repository
 
 import android.content.Context
 import androidx.core.content.edit
+import com.cloudorz.openmonitor.core.data.battery.AppBatteryRecorder
 import com.cloudorz.openmonitor.core.data.battery.BatteryCalibration
 import com.cloudorz.openmonitor.core.data.datasource.BatteryDataSource
 import com.cloudorz.openmonitor.core.data.ipc.DaemonClient
@@ -41,6 +42,7 @@ class BatteryRepository @Inject constructor(
     private val monitorDataSource: MonitorDataSource,
     private val daemonClient: DaemonClient,
     private val calibration: BatteryCalibration,
+    private val appBatteryRecorder: AppBatteryRecorder,
 ) {
     /**
      * Refresh the "slow" fields (technology, health, charger type, cycle
@@ -61,6 +63,12 @@ class BatteryRepository @Inject constructor(
      * screen's "Record battery history" switch.
      */
     val recordingEnabled: StateFlow<Boolean> = _recordingEnabled.asStateFlow()
+
+    init {
+        // BASIC mode has no daemon to archive samples; the app-side
+        // recorder follows the same switch and writes the same CSV format.
+        appBatteryRecorder.bind(recordingEnabled)
+    }
 
     /**
      * Reactive battery status. Emission rate follows the daemon snapshot

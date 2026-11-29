@@ -1,6 +1,7 @@
 package com.cloudorz.openmonitor.core.data.ipc
 
 import com.cloudorz.openmonitor.core.data.datasource.BasicModeSnapshotSource
+import com.cloudorz.openmonitor.core.data.datasource.ForegroundAppDataSource
 import com.cloudorz.openmonitor.core.model.monitor.MonitorSnapshot
 import com.cloudorz.openmonitor.core.model.process.ProcessInfo
 import com.cloudorz.openmonitor.core.model.process.ThreadInfo
@@ -39,6 +40,7 @@ import javax.inject.Singleton
 class MonitorDataSource @Inject constructor(
     private val daemonClient: DaemonClient,
     private val basicModeSnapshotSource: BasicModeSnapshotSource,
+    private val foregroundAppDataSource: ForegroundAppDataSource,
 ) {
     // App-lifetime scope for the shared snapshot stream. Mirrors the
     // self-owned-scope pattern used by DaemonClient / FpsRecordingManager.
@@ -71,19 +73,34 @@ class MonitorDataSource @Inject constructor(
 
     /**
      * One-shot read of the most recent snapshot as a domain [MonitorSnapshot].
-     * Returns `null` when the daemon hasn't delivered anything yet.
+     * Without a daemon, falls back to the last BASIC synthetic snapshot.
+     * Returns `null` when neither has produced anything yet.
      */
     fun latestSnapshot(): MonitorSnapshot? {
-        val raw = daemonClient.snapshots.replayCache.firstOrNull() ?: return null
+        val raw = daemonClient.snapshots.replayCache.firstOrNull()
+            ?: return if (!daemonClient.connected.value) latestBasicSnapshot() else null
         return MonitorSnapshotAdapter.toDomain(raw)
     }
 
+    /** BASIC synthetic snapshot, ignored once it is older than a few ticks. */
+    private fun latestBasicSnapshot(): MonitorSnapshot? =
+        basicModeSnapshotSource.latest
+            ?.takeIf { System.currentTimeMillis() - it.timestamp < BASIC_SNAPSHOT_MAX_AGE_MS }
+
     /**
-     * Foreground package reported by the daemon (via [DaemonSnapshot.focus.pkg]).
-     * Returns an empty string when unknown; consumers should treat blank as null.
+     * Foreground package reported by the daemon (via [DaemonSnapshot.focus.pkg]),
+     * or — with no daemon — polled from UsageStats (needs usage access).
+     * Emits null when unknown.
      */
-    fun foregroundPackage(): Flow<String?> = daemonClient.snapshots
-        .map { snap -> snap.focus.pkg.takeIf { it.isNotEmpty() } }
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun foregroundPackage(): Flow<String?> = daemonClient.connected
+        .flatMapLatest { connected ->
+            if (connected) {
+                daemonClient.snapshots.map { snap -> snap.focus.pkg.takeIf { it.isNotEmpty() } }
+            } else {
+                foregroundAppDataSource.observeForeground()
+            }
+        }
 
     /**
      * One-shot read of the latest daemon focus as `(pkg, userId)`.
@@ -103,10 +120,22 @@ class MonitorDataSource @Inject constructor(
     }
 
     /**
-     * Screen-interactive state reported by the daemon (via [DaemonSnapshot.focus.screenOn]).
+     * Screen-interactive state reported by the daemon (via [DaemonSnapshot.focus.screenOn]),
+     * or `PowerManager.isInteractive` when there is no daemon.
      */
-    fun screenInteractive(): Flow<Boolean> = daemonClient.snapshots
-        .map { snap -> snap.focus.screenOn }
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun screenInteractive(): Flow<Boolean> = daemonClient.connected
+        .flatMapLatest { connected ->
+            if (connected) {
+                daemonClient.snapshots.map { snap -> snap.focus.screenOn }
+            } else {
+                foregroundAppDataSource.observeScreenInteractive()
+            }
+        }
+
+    private companion object {
+        const val BASIC_SNAPSHOT_MAX_AGE_MS = 10_000L
+    }
 
     // ---- Topic subscriptions (on-demand sampling) ---------------------
 

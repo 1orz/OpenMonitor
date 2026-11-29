@@ -4,8 +4,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
+import android.os.Build
+import android.os.PowerManager
+import androidx.annotation.RequiresApi
 import com.cloudorz.openmonitor.core.common.logging.Log
 import com.cloudorz.openmonitor.core.common.SysfsReader
+import com.cloudorz.openmonitor.core.data.battery.BatteryFrameworkMath
 import com.cloudorz.openmonitor.core.data.util.MonitorParser
 import com.cloudorz.openmonitor.core.model.battery.BatteryChargingStatus
 import com.cloudorz.openmonitor.core.model.battery.BatteryStatus
@@ -44,6 +48,17 @@ class BatteryDataSource @Inject constructor(
         )
 
         private const val UEVENT_PATH = "/sys/class/power_supply/battery/uevent"
+
+        /** `BatteryManager.BATTERY_PLUGGED_DOCK` — public only from API 33. */
+        private const val BATTERY_PLUGGED_DOCK = 8
+
+        /**
+         * Hidden ACTION_BATTERY_CHANGED extras the framework fills from the
+         * health HAL (µA / µV). Not public API — read defensively.
+         */
+        private const val EXTRA_MAX_CHARGING_CURRENT = "max_charging_current"
+        private const val EXTRA_MAX_CHARGING_VOLTAGE = "max_charging_voltage"
+
         private const val STATUS_CHANGE_SETTLE_MS = 2000L
     }
     private val batteryPath = "/sys/class/power_supply/battery"
@@ -142,16 +157,41 @@ class BatteryDataSource @Inject constructor(
             }
         }
 
-        val chargeType = sysfsReader.readString("$batteryPath/charge_type") ?: ""
+        // sysfs charge_type is root-only on most Android 10+ builds; fall
+        // back to the plug source from the sticky battery intent.
+        val chargeType = sysfsReader.readString("$batteryPath/charge_type")
+            ?: pluggedLabel(batteryIntent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0)
         val powerW = abs(currentMa / 1000.0 * voltageV)
 
-        // Extended battery info from sysfs (available on ROOT mode, null on BASIC)
+        // Extended battery info from sysfs (available on ROOT mode, null on
+        // BASIC) with public-API fallbacks where the framework has one.
         val cycleCount = sysfsReader.readInt("$batteryPath/cycle_count")
-        val chargeFullUah = sysfsReader.readLong("$batteryPath/charge_full")
+            ?: readCycleCountFromIntent(batteryIntent)
+        val sysfsChargeFullUah = sysfsReader.readLong("$batteryPath/charge_full")
         val chargeFullDesignUah = sysfsReader.readLong("$batteryPath/charge_full_design")
         val chargeCounterUah = sysfsReader.readLong("$batteryPath/charge_counter")
-            ?: batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)
-                .takeIf { it != Int.MIN_VALUE && it != 0 }?.toLong()
+            ?: BatteryFrameworkMath.supportedOrNull(
+                batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER),
+            )?.toLong()
+        // No sysfs charge_full: estimate it as CHARGE_COUNTER / level. Noisy
+        // (level is 1 % quantised) but the only root-free approximation.
+        val estimatedChargeFullUah = if (sysfsChargeFullUah == null) {
+            BatteryFrameworkMath.estimateFullChargeUah(chargeCounterUah, level)
+        } else {
+            null
+        }
+        val chargeFullUah = sysfsChargeFullUah ?: estimatedChargeFullUah
+        val currentAverageMa = BatteryFrameworkMath.supportedOrNull(
+            batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE),
+        )?.let { MonitorParser.normalizeCurrentToMa(it.toLong()) }
+        val maxChargerPowerW = if (isCharging && batteryIntent != null) {
+            BatteryFrameworkMath.chargerWatts(
+                batteryIntent.getIntExtra(EXTRA_MAX_CHARGING_CURRENT, 0),
+                batteryIntent.getIntExtra(EXTRA_MAX_CHARGING_VOLTAGE, 0),
+            )
+        } else {
+            null
+        }
 
         BatteryStatus(
             capacity = level,
@@ -168,9 +208,67 @@ class BatteryDataSource @Inject constructor(
             timestamp = System.currentTimeMillis(),
             cycleCount = cycleCount,
             chargeFullMah = chargeFullUah?.let { it / 1000.0 },
-            chargeFullDesignMah = chargeFullDesignUah?.let { it / 1000.0 },
+            // With an estimated charge_full, pair it with the PowerProfile
+            // design capacity so the UI can still show an (estimated)
+            // health %; both halves are flagged via isEstimatedCapacity.
+            chargeFullDesignMah = chargeFullDesignUah?.let { it / 1000.0 }
+                ?: capacityMah.takeIf { estimatedChargeFullUah != null && it > 0.0 },
             chargeCounterMah = chargeCounterUah?.let { it / 1000.0 },
+            chargingPolicy = readChargingPolicy(batteryIntent),
+            isEstimatedCapacity = estimatedChargeFullUah != null,
+            currentAverageMa = currentAverageMa,
+            maxChargerPowerW = maxChargerPowerW,
+            chargeTimeRemainingMs = if (isCharging) readChargeTimeRemaining() else null,
+            dischargePredictionMs = if (!isCharging && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                readDischargePredictionApi31()
+            } else {
+                null
+            },
         )
+    }
+
+    /** `BatteryManager.computeChargeTimeRemaining()` — -1 when the platform has no estimate. */
+    private fun readChargeTimeRemaining(): Long? = try {
+        batteryManager.computeChargeTimeRemaining().takeIf { it > 0L }
+    } catch (e: Exception) {
+        Log.d(TAG, "computeChargeTimeRemaining failed", e)
+        null
+    }
+
+    /**
+     * `PowerManager.getBatteryDischargePrediction()` — the same estimate the
+     * system battery page shows ("until ~3 PM"). Null while charging or when
+     * the platform has none.
+     */
+    @RequiresApi(Build.VERSION_CODES.S)
+    private fun readDischargePredictionApi31(): Long? = try {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        pm?.batteryDischargePrediction?.toMillis()?.takeIf { it > 0L }
+    } catch (e: Exception) {
+        Log.d(TAG, "getBatteryDischargePrediction failed", e)
+        null
+    }
+
+    /** `EXTRA_CYCLE_COUNT` (API 34+) from the sticky battery intent. */
+    private fun readCycleCountFromIntent(intent: Intent?): Int? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return null
+        if (intent == null) return null
+        return intent.getIntExtra(BatteryManager.EXTRA_CYCLE_COUNT, -1).takeIf { it >= 0 }
+    }
+
+    /** `EXTRA_CHARGING_STATUS` (API 34+): CHARGING_POLICY_* (adaptive / long-life / …). */
+    private fun readChargingPolicy(intent: Intent?): Int? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return null
+        if (intent == null) return null
+        return intent.getIntExtra(BatteryManager.EXTRA_CHARGING_STATUS, -1).takeIf { it >= 0 }
+    }
+
+    private fun pluggedLabel(plugged: Int): String = when (plugged) {
+        BatteryManager.BATTERY_PLUGGED_AC -> "AC"
+        BatteryManager.BATTERY_PLUGGED_USB -> "USB"
+        BatteryManager.BATTERY_PLUGGED_WIRELESS -> "Wireless"
+        BATTERY_PLUGGED_DOCK -> "Dock"
+        else -> ""
     }
 
     @Suppress("PrivateApi")

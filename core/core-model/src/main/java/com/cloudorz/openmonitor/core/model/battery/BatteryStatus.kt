@@ -30,6 +30,27 @@ data class BatteryStatus(
     val chargeFullMah: Double? = null,       // actual full capacity (degrades over time)
     val chargeFullDesignMah: Double? = null,  // design full capacity
     val chargeCounterMah: Double? = null,     // current remaining charge in mAh
+    // Framework-API extras (work without root; null when the platform
+    // doesn't report them).
+    /** `BatteryManager.EXTRA_CHARGING_STATUS` (API 34+): CHARGING_POLICY_* code. */
+    val chargingPolicy: Int? = null,
+    /** `BatteryManager.computeChargeTimeRemaining()` while charging, ms. */
+    val chargeTimeRemainingMs: Long? = null,
+    /** `PowerManager.getBatteryDischargePrediction()` (API 31+), ms. */
+    val dischargePredictionMs: Long? = null,
+    /**
+     * True when [chargeFullMah] is estimated from CHARGE_COUNTER / level
+     * instead of being read from sysfs `charge_full`.
+     */
+    val isEstimatedCapacity: Boolean = false,
+    /** `BATTERY_PROPERTY_CURRENT_AVERAGE` in mA, null when unsupported. */
+    val currentAverageMa: Int? = null,
+    /**
+     * Charger rating from the framework's `max_charging_current` ×
+     * `max_charging_voltage` battery-intent extras, in W. Rough (adapter
+     * advertisement, not live draw) and null when not plugged / not reported.
+     */
+    val maxChargerPowerW: Double? = null,
 ) {
     /** Real battery health % based on charge_full / charge_full_design. */
     val realHealthPercent: Int?
