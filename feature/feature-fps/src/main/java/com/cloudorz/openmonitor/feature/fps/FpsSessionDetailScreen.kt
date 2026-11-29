@@ -167,6 +167,12 @@ private val LegendLabelKey = ExtraStore.Key<List<String>>()
 
 private const val CHART_PREFS = "fps_chart_prefs"
 
+/** Whether the user hid [section] via the detail screen's section options ("section_vis"). */
+internal fun isChartSectionHidden(context: android.content.Context, section: ChartSection): Boolean =
+    context.getSharedPreferences(CHART_PREFS, android.content.Context.MODE_PRIVATE)
+        .getStringSet("section_vis", null)
+        ?.contains(section.name) == true
+
 @Composable
 private fun rememberPersistedVisibility(
     prefKey: String,

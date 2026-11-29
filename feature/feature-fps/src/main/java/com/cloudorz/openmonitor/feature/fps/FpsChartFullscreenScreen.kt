@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -52,6 +53,9 @@ fun FpsChartFullscreenScreen(
 
     val section = runCatching { ChartSection.valueOf(chartType) }.getOrNull()
     val view = LocalView.current
+    // Honour the detail screen's "Session Events" toggle: hidden there means
+    // no timeline markers here either.
+    val showSessionEvents = remember { !isChartSectionHidden(context, ChartSection.SESSION_EVENTS) }
 
     Box(
         modifier = Modifier
@@ -74,7 +78,8 @@ fun FpsChartFullscreenScreen(
                 }
             }
             else -> {
-                ProvideVicoThemeWithTimeline(rememberTimelineChartMarkers(state.records, state.timelineEvents)) {
+                val timelineMarkers = rememberTimelineChartMarkers(state.records, state.timelineEvents)
+                ProvideVicoThemeWithTimeline(if (showSessionEvents) timelineMarkers else emptyList()) {
                     Box(
                         Modifier
                             .fillMaxSize()
