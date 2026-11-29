@@ -7,7 +7,6 @@ import androidx.work.Configuration
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
-import com.cloudorz.openmonitor.core.data.ipc.DaemonHandshakeKey
 import com.cloudorz.openmonitor.core.common.logging.AppLogSink
 import com.cloudorz.openmonitor.core.common.logging.Log
 import com.cloudorz.openmonitor.core.common.logging.LogLevelPref
@@ -57,7 +56,6 @@ class MonitorApp : Application(), Configuration.Provider {
         AppLogSink.setMinPriority(LogLevelPref.read(this))
         AppLogSink.init(filesDir)
         installCrashLogger()
-        DaemonHandshakeKey.setFromHex(BuildConfig.DAEMON_HANDSHAKE_KEY)
         HapticFeedbackManager.init(this)
         scheduleDatabaseCleanup()
         syncLogLevelOnConnect()

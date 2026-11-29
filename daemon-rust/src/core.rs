@@ -82,9 +82,9 @@ pub fn run_daemon(mode: LaunchMode, config: DaemonConfig) -> Result<(), DaemonEr
         start_time_ms,
     };
 
-    // Daemon ↔ App authenticate via the build-time HMAC key. Same key for
-    // every launch mode; SELinux is not in the loop because the transport
-    // is TCP. See [`crate::auth`] for protocol details.
+    // App identity is the APK signing certificate baked in at build time
+    // (no shared secret). Same policy for every launch mode; SELinux is not
+    // in the loop because the transport is TCP. See [`crate::auth`].
     let auth_cfg = AuthConfig::from_build();
 
     let watchdog = Watchdog::new();

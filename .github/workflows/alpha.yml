@@ -76,11 +76,6 @@ jobs:
           fi
           echo "$KEYSTORE_BASE64" | base64 -d > $GITHUB_WORKSPACE/release.jks
 
-      - name: Configure daemon handshake key
-        env:
-          DAEMON_HANDSHAKE_KEY: ${{ secrets.DAEMON_HANDSHAKE_KEY }}
-        run: echo "daemon.handshake.key=$DAEMON_HANDSHAKE_KEY" >> local.properties
-
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
         with:

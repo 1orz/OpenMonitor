@@ -327,7 +327,7 @@ modem からの RRC / NR-RRC / NAS / NR-NAS / IMS シグナリングをライブ
 - **長さプレフィクス JSON** ワイヤプロトコル
 - **マルチスレッドサンプリング** — CPU 周波数/負荷、温度ゾーン、GPU 状態、バッテリー電流/電力、SurfaceFlinger FPS
 - **Modem DIAG ブリッジ** — AF_QIPCRTR / QMI サービス（信号・セル用 NAS、デバイス情報用 DMS）が Cellular Network の Device タブを支え、RRC / NAS / IMS PDU キャプチャと PCAP ライタが Signaling / Events タブを駆動（Qualcomm Snapdragon のみ）
-- **APK v2 証明書ピニング** — クライアント認証
+- **署名証明書によるアプリ認証** — デーモンは root・自身の uid・OpenMonitor アプリの app id のみを受け付け、その app id はインストール済み APK の v2/v3 署名証明書がビルド時に埋め込まれた SHA-256 と一致した場合にのみ信頼します（共有秘密なし）
 - **起動モード** — ROOT (libsu)、Shizuku (UserService)、ADB (CLI)
 
 ### ネイティブレイヤー
@@ -384,7 +384,7 @@ APK は `app/build/outputs/apk/debug/` に生成されます。
 
 補足：
 
-- **デーモンのハンドシェイクキー** — アプリと特権デーモンは `local.properties`（git 管理外）の `daemon.handshake.key` に保存された共有 HMAC キーで相互認証します。初回ビルド時にランダムなキーが生成されます。`./gradlew rotateHandshakeKey` で再生成できます。
+- **デーモンとアプリの信頼関係** — 設定すべき秘密はありません。各デーモンビルドには、対応する APK バリアントの署名証明書の SHA-256（debug はデバッグキーストア、release/alpha はリリースキーストア）が埋め込まれ、別の鍵で署名されたアプリは拒否されます。debug アプリと release デーモンを混在させないでください。Gradle の外で APK を再署名する場合は、最終的な証明書のダイジェストを `OPENMONITOR_SIGNER_SHA256`（環境変数）または `-Popenmonitor.signerSha256=<hex>` で指定してください。
 - **リリース署名** — `assembleRelease` は環境変数 `KEYSTORE_PATH` / `STORE_PASSWORD`（必要に応じて `KEY_ALIAS` / `KEY_PASSWORD`）で指定したキーストアで署名し、未指定の場合はデバッグキーストアを使用します。
 - **キーアテステーション** — デフォルトでは含まれません。`gradle.properties` で `feature.keyAttestation=true` を設定すると有効になります。
 

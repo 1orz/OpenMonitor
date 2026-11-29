@@ -1,10 +1,11 @@
 //! openmonitor-daemon library surface.
 //!
 //! The crate is still exposed as a library so host-side unit tests can drive
-//! the frame codec and HMAC handshake without touching Android.
+//! the frame codec and APK signature parser without touching Android.
 //!
 //! Runtime entry is `core::run_daemon`.
 
+pub mod apk_sign;
 pub mod auth;
 pub mod battery;
 pub mod binder;

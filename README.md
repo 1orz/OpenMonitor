@@ -327,7 +327,7 @@ A lightweight Rust binary that runs with elevated privileges to collect system d
 - **Length-prefixed JSON** wire protocol
 - **Multi-threaded sampling** — CPU freq/load, thermal zones, GPU state, battery current/power, FPS via SurfaceFlinger
 - **Modem DIAG bridge** — AF_QIPCRTR / QMI services (NAS for signal & cell, DMS for device info) feed the Cellular Network Device tab; RRC / NAS / IMS PDU capture with PCAP writer powers the Signaling and Events tabs (Qualcomm Snapdragon only)
-- **APK v2 certificate pinning** for client authentication
+- **App identity by signing certificate** — the daemon only serves root, its own uid and the OpenMonitor app id, and trusts that app id only after the installed APK's v2/v3 signing certificate matches the SHA-256 baked in at build time (no shared secret)
 - **Launch modes** — ROOT (libsu), Shizuku (UserService), ADB (CLI)
 
 ### Native Layer
@@ -384,7 +384,7 @@ The APK will be generated at `app/build/outputs/apk/debug/`.
 
 Notes:
 
-- **Daemon handshake key** — the app and the privileged daemon authenticate each other with a shared HMAC key stored as `daemon.handshake.key` in `local.properties` (git-ignored). The first build generates a random one; run `./gradlew rotateHandshakeKey` to replace it.
+- **Daemon ↔ app trust** — there is no secret to configure. Each daemon build embeds the SHA-256 of the certificate its APK variant is signed with (debug keystore for debug builds, the release keystore for release/alpha) and rejects apps signed with any other key, so don't mix a debug app with a release daemon or vice versa. If you re-sign APKs outside Gradle, pass the final certificate digest via `OPENMONITOR_SIGNER_SHA256` (env) or `-Popenmonitor.signerSha256=<hex>`.
 - **Release signing** — `assembleRelease` signs with the keystore given by the `KEYSTORE_PATH` / `STORE_PASSWORD` environment variables (optionally `KEY_ALIAS` / `KEY_PASSWORD`) and falls back to the debug keystore when they are absent.
 - **Key Attestation** — this feature is excluded by default; set `feature.keyAttestation=true` in `gradle.properties` to include it.
 

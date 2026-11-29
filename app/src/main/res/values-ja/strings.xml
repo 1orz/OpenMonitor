@@ -103,6 +103,7 @@
     <string name="guide_shizuku_unavailable_title">Shizuku の準備ができていません</string>
     <string name="guide_shizuku_unavailable_body">5 秒以内に Shizuku binder が応答しませんでした。Shizuku Manager が動作し、権限が付与されているか確認のうえ再試行してください。</string>
     <string name="guide_daemon_launch_timeout_body">監視デーモンが 5 秒以内に起動を完了しませんでした。再試行するか基本モードに切り替えてください。</string>
+    <string name="daemon_rejected_body">監視デーモンがこのアプリを拒否しました：%1$s\n\nデーモンはビルド時と同じ鍵で署名されたアプリのみを信頼します。同じビルドを揃えてインストールし（debug と release を混在させない）、再試行してください。ADB モードではこのビルドの起動コマンドを再実行してください。</string>
 
     <!-- ナビゲーション -->
     <string name="nav_back">戻る</string>

@@ -47,9 +47,6 @@ import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.ByteBuffer
-import java.security.SecureRandom
-import javax.crypto.Mac
-import javax.crypto.spec.SecretKeySpec
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -57,15 +54,19 @@ import javax.inject.Singleton
  * Client for the Rust openmonitor-daemon process.
  *
  * Transport: **TCP loopback** `127.0.0.1:9876`. The daemon listens on
- * loopback only; off-device debug clients go through `adb forward`, gated by
- * the same handshake.
+ * loopback only; off-device debug clients go through `adb forward`.
  *
- * Mutual auth — 4-message HMAC-SHA256 handshake (see daemon-rust/src/auth.rs):
+ * Authentication has no shared secret (see daemon-rust/src/auth.rs): the
+ * daemon looks up the uid owning our socket and only accepts it if the
+ * installed APK of this package is signed with the certificate the daemon
+ * was built for. A rejected peer gets `auth_fail` with `code = "rejected"`.
  *
- *   1. C → S    `hello` + `client_nonce`
- *   2. S → C    `server_hello` + `server_nonce` + `server_proof`
- *   3. C → S    `auth_response` + `client_proof`
- *   4. S → C    `auth_ok` (with daemon identity) | `auth_fail` + close()
+ * Hello — protocol-version agreement:
+ *
+ *   1. C → S    `hello` + `proto_version`
+ *   2. S → C    `auth_ok` (with daemon identity)
+ *         or    `auth_fail` { code: "rejected" | "protocol", reason,
+ *                             daemon_version, git_commit } + close()
  *
  * After `auth_ok` the client sends `subscribe` and the daemon streams
  * snapshot frames at the configured interval.
@@ -80,7 +81,7 @@ class DaemonClient @Inject constructor(
 
     companion object {
         private const val TAG = "OM-DaemonClient"
-        const val PROTOCOL_VERSION = 6
+        const val PROTOCOL_VERSION = 7
         private const val MAX_FRAME_BYTES = 1 * 1024 * 1024
         private const val DEFAULT_RPC_TIMEOUT_MS = 3000L
         /**
@@ -105,6 +106,8 @@ class DaemonClient @Inject constructor(
         private const val PERFETTO_RPC_TIMEOUT_MS = 20_000L
         private const val TCP_CONNECT_TIMEOUT_MS = 1000
         private const val HANDSHAKE_READ_TIMEOUT_MS = 3000
+        /** `auth_fail.code` values sent by the daemon (daemon-rust/src/auth.rs). */
+        private const val AUTH_FAIL_REJECTED = "rejected"
         /** Daemon's listener port (bound on 127.0.0.1). */
         const val TCP_PORT = 9876
         const val TCP_HOST = "127.0.0.1"
@@ -112,29 +115,41 @@ class DaemonClient @Inject constructor(
 
     /**
      * Categorised connection failure. Callers (specifically [MonitorLauncher])
-     * branch on these — `ServerProofMismatch` / `AuthFail` / `ProtocolMismatch`
-     * all trigger self-healing kill + respawn, the rest fall through to
-     * "report failure to UI".
+     * branch on these — `ProtocolMismatch` triggers self-healing kill +
+     * respawn, `Rejected` is reported to the user (after at most one respawn
+     * of a stale daemon), `IoError` means "not running yet".
      */
     enum class ConnectFailure {
-        /** Connection succeeded and handshake completed. Not actually a failure. */
+        /** Connection succeeded and hello completed. Not actually a failure. */
         Ok,
-        /** TCP connect / read errored before/after the handshake. */
+        /** TCP connect / read errored before/after the hello. */
         IoError,
-        /** Daemon's `server_proof` did not match the key the app holds. */
-        ServerProofMismatch,
-        /** Daemon rejected our `client_proof` (we hold the wrong key). */
-        AuthFail,
         /**
-         * Daemon spoke an incompatible wire protocol — first frame was not
-         * `server_hello` (e.g. a pre-v6 daemon that emits `auth_ok` immediately
-         * after accept), or `proto_version` disagreed. Same recovery as a key
-         * mismatch: pkill the stale daemon and respawn.
+         * Daemon spoke an incompatible wire protocol — `proto_version`
+         * disagreed, the daemon answered `auth_fail` with `code = "protocol"`,
+         * or (pre-v7 daemon) any other unexpected first reply. Recovery:
+         * pkill the stale daemon and respawn.
          */
         ProtocolMismatch,
-        /** Build did not embed `BuildConfig.DAEMON_HANDSHAKE_KEY`. */
-        NoKey,
+        /**
+         * Daemon refused this app: our uid is not the one it verified, or our
+         * APK's signing certificate is not the one it was built for. Details
+         * in [lastRejection].
+         */
+        Rejected,
     }
+
+    /** Details of the daemon's last `auth_fail { code: "rejected" }`. */
+    data class Rejection(
+        val reason: String,
+        val daemonVersion: String,
+        val gitCommit: String,
+    )
+
+    /** Set on [ConnectFailure.Rejected]; cleared by the next successful connect. */
+    @Volatile
+    var lastRejection: Rejection? = null
+        private set
 
     /**
      * In-flight RPCs awaiting a `response` frame with the matching id. The
@@ -163,7 +178,6 @@ class DaemonClient @Inject constructor(
     private var wantThreadsPid = 0
 
     private val json = Json { ignoreUnknownKeys = true; classDiscriminator = "type" }
-    private val random = SecureRandom()
 
     private val _snapshots = MutableSharedFlow<DaemonSnapshot>(
         replay = 1,
@@ -233,12 +247,12 @@ class DaemonClient @Inject constructor(
      * that throws away the failure category — kept so existing call sites
      * (`if (daemonClient.connect()) ...`) don't break. Use [connectDetailed]
      * when the caller needs to react to a specific failure (e.g.
-     * `AuthMismatch` triggering daemon restart).
+     * `ProtocolMismatch` triggering daemon restart).
      */
     suspend fun connect(): Boolean = connectDetailed() == ConnectFailure.Ok
 
     /**
-     * Connect + handshake; returns the categorised outcome. See [ConnectFailure].
+     * Connect + hello; returns the categorised outcome. See [ConnectFailure].
      * Idempotent: if a connection already exists this returns `Ok` without
      * touching the wire.
      */
@@ -247,12 +261,7 @@ class DaemonClient @Inject constructor(
             return@withLock ConnectFailure.Ok
         }
         disconnect()
-
-        val key = DaemonHandshakeKey.bytes
-        if (key == null) {
-            Log.e(TAG, "DAEMON_HANDSHAKE_KEY is empty — refusing to connect")
-            return@withLock ConnectFailure.NoKey
-        }
+        lastRejection = null
 
         val sock = Socket()
         try {
@@ -271,7 +280,7 @@ class DaemonClient @Inject constructor(
         val din = DataInputStream(sock.inputStream)
         val dout = DataOutputStream(sock.outputStream)
 
-        val outcome = runHandshake(key, din, dout)
+        val outcome = runHello(din, dout)
         if (outcome != ConnectFailure.Ok) {
             runCatching { sock.close() }
             return@withLock outcome
@@ -294,7 +303,7 @@ class DaemonClient @Inject constructor(
             // never delivered.
             sendTopics()
         } catch (e: IOException) {
-            Log.w(TAG, "post-handshake write failed: ${e.message}")
+            Log.w(TAG, "post-hello write failed: ${e.message}")
             disconnect()
             return@withLock ConnectFailure.IoError
         }
@@ -331,114 +340,58 @@ class DaemonClient @Inject constructor(
     }
 
     /**
-     * Run the 4-message HMAC handshake on the freshly-connected stream. On
-     * success returns [ConnectFailure.Ok] with daemon info already populated.
-     * On any failure the caller is responsible for closing the socket.
+     * Send `hello` and read the daemon's verdict on the freshly-connected
+     * stream. On success returns [ConnectFailure.Ok] with daemon info
+     * already populated. On any failure the caller is responsible for
+     * closing the socket.
      */
-    private fun runHandshake(
-        key: ByteArray,
+    private fun runHello(
         din: DataInputStream,
         dout: DataOutputStream,
     ): ConnectFailure {
-        // 1. C → S: hello
-        val clientNonce = ByteArray(32).also { random.nextBytes(it) }
+        // 1. C → S: hello. A rejected peer gets auth_fail without the daemon
+        // reading this, so a failed write may still leave a frame to read.
         val helloPayload = buildJsonObject {
             put("cmd", "hello")
             put("proto_version", PROTOCOL_VERSION)
-            put("client_nonce", encodeHex(clientNonce))
         }
-        try {
+        val helloWriteError = try {
             writeFrame(dout, json.encodeToString(JsonObject.serializer(), helloPayload))
+            null
         } catch (e: IOException) {
-            Log.w(TAG, "handshake write hello failed: ${e.message}")
-            return ConnectFailure.IoError
+            e
         }
 
-        // 2. S → C: server_hello
-        val serverHelloRaw = try {
+        // 2. S → C: auth_ok | auth_fail
+        val raw = try {
             readFrame(din)
         } catch (e: IOException) {
-            Log.w(TAG, "handshake read server_hello failed: ${e.message}")
-            return ConnectFailure.IoError
-        } ?: run {
-            Log.w(TAG, "daemon closed before server_hello")
-            return ConnectFailure.IoError
-        }
-
-        val element = try {
-            json.parseToJsonElement(serverHelloRaw)
-        } catch (e: Exception) {
-            Log.w(TAG, "server_hello parse failed: ${e.message}")
-            return ConnectFailure.IoError
-        }
-
-        when (val type = element.jsonObject["type"]?.jsonPrimitive?.content) {
-            "server_hello" -> { /* fall through */ }
-            "auth_fail" -> {
-                val frame = json.decodeFromJsonElement(DaemonFrame.AuthFail.serializer(), element)
-                Log.w(TAG, "daemon auth_fail at handshake: ${frame.reason}")
-                return ConnectFailure.AuthFail
-            }
-            else -> {
-                Log.w(TAG, "unexpected first frame type: $type — treating as protocol mismatch")
-                return ConnectFailure.ProtocolMismatch
-            }
-        }
-
-        val sh = json.decodeFromJsonElement(DaemonFrame.ServerHello.serializer(), element)
-        if (sh.protoVersion != PROTOCOL_VERSION) {
-            Log.w(TAG, "proto version mismatch daemon=${sh.protoVersion} client=$PROTOCOL_VERSION")
-            return ConnectFailure.ProtocolMismatch
-        }
-        val serverNonce = decodeHex32(sh.serverNonce) ?: run {
-            Log.w(TAG, "server_nonce malformed")
-            return ConnectFailure.IoError
-        }
-        val serverProof = decodeHex32(sh.serverProof) ?: run {
-            Log.w(TAG, "server_proof malformed")
-            return ConnectFailure.IoError
-        }
-
-        val expectedServerProof = hmacSha256(key, ROLE_S2C + clientNonce + serverNonce)
-        if (!constantTimeEquals(expectedServerProof, serverProof)) {
-            Log.w(TAG, "server_proof verification FAILED — handshake key mismatch")
-            return ConnectFailure.ServerProofMismatch
-        }
-
-        // 3. C → S: auth_response
-        val clientProof = hmacSha256(key, ROLE_C2S + clientNonce + serverNonce)
-        val authRespPayload = buildJsonObject {
-            put("cmd", "auth_response")
-            put("client_proof", encodeHex(clientProof))
-        }
-        try {
-            writeFrame(dout, json.encodeToString(JsonObject.serializer(), authRespPayload))
-        } catch (e: IOException) {
-            Log.w(TAG, "handshake write auth_response failed: ${e.message}")
-            return ConnectFailure.IoError
-        }
-
-        // 4. S → C: auth_ok | auth_fail
-        val finalRaw = try {
-            readFrame(din)
-        } catch (e: IOException) {
-            Log.w(TAG, "handshake read auth_ok failed: ${e.message}")
+            Log.w(TAG, "hello failed: ${(helloWriteError ?: e).message}")
             return ConnectFailure.IoError
         } ?: run {
             Log.w(TAG, "daemon closed before auth_ok")
             return ConnectFailure.IoError
         }
 
-        val finalElement = try {
-            json.parseToJsonElement(finalRaw)
+        val element = try {
+            json.parseToJsonElement(raw)
         } catch (e: Exception) {
-            Log.w(TAG, "auth_ok parse failed: ${e.message}")
+            Log.w(TAG, "hello reply parse failed: ${e.message}")
             return ConnectFailure.IoError
         }
 
-        when (finalElement.jsonObject["type"]?.jsonPrimitive?.content) {
+        when (val type = element.jsonObject["type"]?.jsonPrimitive?.content) {
             "auth_ok" -> {
-                val frame = json.decodeFromJsonElement(DaemonFrame.AuthOk.serializer(), finalElement)
+                if (helloWriteError != null) {
+                    Log.w(TAG, "hello write failed: ${helloWriteError.message}")
+                    return ConnectFailure.IoError
+                }
+                val frame = json.decodeFromJsonElement(DaemonFrame.AuthOk.serializer(), element)
+                if (frame.version != PROTOCOL_VERSION) {
+                    Log.w(TAG, "proto version mismatch daemon=${frame.version} client=$PROTOCOL_VERSION")
+                    return ConnectFailure.ProtocolMismatch
+                }
+                lastRejection = null
                 _daemonInfo.value = DaemonInfo(
                     daemonVersion = frame.daemonVersion,
                     gitCommit = frame.gitCommit,
@@ -455,13 +408,23 @@ class DaemonClient @Inject constructor(
                 return ConnectFailure.Ok
             }
             "auth_fail" -> {
-                val frame = json.decodeFromJsonElement(DaemonFrame.AuthFail.serializer(), finalElement)
-                Log.w(TAG, "daemon auth_fail after our proof: ${frame.reason}")
-                return ConnectFailure.AuthFail
+                val frame = json.decodeFromJsonElement(DaemonFrame.AuthFail.serializer(), element)
+                // Pre-v7 daemons send no code; their auth_fail (HMAC / hello
+                // parse) means "stale daemon" just like code = "protocol".
+                if (frame.code == AUTH_FAIL_REJECTED) {
+                    Log.e(TAG,
+                        "daemon v${frame.daemonVersion}@${frame.gitCommit} rejected this app: ${frame.reason}"
+                    )
+                    lastRejection = Rejection(frame.reason, frame.daemonVersion, frame.gitCommit)
+                    return ConnectFailure.Rejected
+                }
+                Log.w(TAG, "daemon auth_fail (code=${frame.code}): ${frame.reason}")
+                return ConnectFailure.ProtocolMismatch
             }
             else -> {
-                Log.w(TAG, "unexpected final frame: ${finalElement.jsonObject["type"]}")
-                return ConnectFailure.IoError
+                // e.g. a v6 daemon's `server_hello`.
+                Log.w(TAG, "unexpected first frame type: $type — treating as protocol mismatch")
+                return ConnectFailure.ProtocolMismatch
             }
         }
     }
@@ -1157,62 +1120,11 @@ class DaemonClient @Inject constructor(
 }
 
 // =============================================================================
-// HMAC handshake utilities
-// =============================================================================
-
-private val ROLE_S2C: ByteArray = byteArrayOf('S'.code.toByte(), '2'.code.toByte(), 'C'.code.toByte(), 0)
-private val ROLE_C2S: ByteArray = byteArrayOf('C'.code.toByte(), '2'.code.toByte(), 'S'.code.toByte(), 0)
-
-private fun hmacSha256(key: ByteArray, data: ByteArray): ByteArray {
-    val mac = Mac.getInstance("HmacSHA256")
-    mac.init(SecretKeySpec(key, "HmacSHA256"))
-    return mac.doFinal(data)
-}
-
-/** Constant-time compare. Length mismatch fails immediately. */
-private fun constantTimeEquals(a: ByteArray, b: ByteArray): Boolean {
-    if (a.size != b.size) return false
-    var diff = 0
-    for (i in a.indices) {
-        diff = diff or (a[i].toInt() xor b[i].toInt())
-    }
-    return diff == 0
-}
-
-private fun encodeHex(bytes: ByteArray): String {
-    val sb = StringBuilder(bytes.size * 2)
-    for (b in bytes) sb.append("%02x".format(b))
-    return sb.toString()
-}
-
-private fun decodeHex32(hex: String): ByteArray? {
-    if (hex.length != 64) return null
-    val out = ByteArray(32)
-    var i = 0
-    while (i < 32) {
-        val hi = Character.digit(hex[i * 2], 16)
-        val lo = Character.digit(hex[i * 2 + 1], 16)
-        if (hi < 0 || lo < 0) return null
-        out[i] = ((hi shl 4) or lo).toByte()
-        i++
-    }
-    return out
-}
-
-// =============================================================================
 // Wire-protocol types for non-snapshot frames (kotlinx.serialization)
 // =============================================================================
 
 @Serializable
 sealed class DaemonFrame {
-    @Serializable
-    @SerialName("server_hello")
-    data class ServerHello(
-        @SerialName("proto_version") val protoVersion: Int,
-        @SerialName("server_nonce") val serverNonce: String,
-        @SerialName("server_proof") val serverProof: String,
-    ) : DaemonFrame()
-
     @Serializable
     @SerialName("auth_ok")
     data class AuthOk(
@@ -1227,7 +1139,13 @@ sealed class DaemonFrame {
 
     @Serializable
     @SerialName("auth_fail")
-    data class AuthFail(val reason: String) : DaemonFrame()
+    data class AuthFail(
+        /** "rejected" | "protocol"; empty from pre-v7 daemons. */
+        val code: String = "",
+        val reason: String = "",
+        @SerialName("daemon_version") val daemonVersion: String = "",
+        @SerialName("git_commit") val gitCommit: String = "",
+    ) : DaemonFrame()
 
     @Serializable
     @SerialName("pong")

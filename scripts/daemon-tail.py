@@ -28,13 +28,18 @@ Examples:
 
 Wire format mirrors `daemon-rust/src/ipc.rs`:
     [u32 BE payload_len] [payload_len bytes UTF-8 JSON]
-    Handshake: server emits auth_ok, then client sends commands.
+    Hello: client sends {"cmd":"hello","proto_version":7}, daemon answers
+    auth_ok (or auth_fail with a reason), then client sends commands.
+    adb-forwarded connections arrive as uid shell (2000): use a shell daemon
+    (Shizuku / ADB mode) or `adb root` (see daemon-rust/src/peer_uid.rs).
 """
 import argparse
 import json
 import socket
 import struct
 import sys
+
+PROTOCOL_VERSION = 7
 
 
 def read_frame(sock: socket.socket) -> bytes:
@@ -85,13 +90,14 @@ def main() -> int:
     sock.settimeout(None)
     print(f"[+] connected to {args.host}:{args.port}", file=sys.stderr)
 
+    write_frame(sock, {"cmd": "hello", "proto_version": PROTOCOL_VERSION})
     auth_payload = read_frame(sock)
     auth = json.loads(auth_payload)
     if auth.get("type") != "auth_ok":
         print(f"[!] expected auth_ok, got: {auth_payload!r}", file=sys.stderr)
         return 1
     print(
-        f"[+] auth_ok proto=v{auth['version']} server={auth['server_version']}@{auth['git_commit']} "
+        f"[+] auth_ok proto=v{auth['version']} server={auth['daemon_version']}@{auth['git_commit']} "
         f"runner={auth['runner']} pid={auth['pid']}",
         file=sys.stderr,
     )

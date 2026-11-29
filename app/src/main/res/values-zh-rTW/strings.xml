@@ -103,6 +103,7 @@
     <string name="guide_shizuku_unavailable_title">Shizuku 未就緒</string>
     <string name="guide_shizuku_unavailable_body">5 秒內 Shizuku binder 沒有回應。請確認 Shizuku Manager 正在執行並已授權，然後重試。</string>
     <string name="guide_daemon_launch_timeout_body">監控背景程式 5 秒內未啟動完成。可重試或切換到基礎模式。</string>
+    <string name="daemon_rejected_body">監控背景程式拒絕了本應用：%1$s\n\n背景程式只信任與其建置時簽章一致的應用。請安裝同一套建置（不要混用 debug 與 release 版本）後重試；ADB 模式請重新執行本版本的啟動指令。</string>
 
     <!-- 導覽標題 -->
     <string name="nav_back">返回</string>

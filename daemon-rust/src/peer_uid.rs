@@ -1,20 +1,22 @@
 //! Peer-UID authorisation for the loopback TCP listener.
 //!
-//! The HMAC key in [`crate::auth`] ships inside a world-readable APK, so it
-//! cannot tell the OpenMonitor app apart from any other installed app. The
-//! kernel can: every TCP socket carries its owner uid in `/proc/net/tcp{,6}`.
-//! After `accept()` we look up the *client's* socket row (local = peer
-//! `ip:port`, remote = our `127.0.0.1:9876`), read its uid, and drop the
-//! connection unless it belongs to us. HMAC still runs afterwards as a second
-//! layer.
+//! The kernel attributes every TCP socket to its owner uid in
+//! `/proc/net/tcp{,6}`. After `accept()` we look up the *client's* socket
+//! row (local = peer `ip:port`, remote = our `127.0.0.1:9876`), read its
+//! uid, and only let the connection proceed when [`PeerPolicy`] trusts it.
+//! Rejected peers are told why (`auth_fail`, see `ipc::serve`).
 //!
 //! Allowed peers:
 //!
 //! * the OpenMonitor app — compared by app id (`uid % 100000`) so secondary
-//!   users / work profiles of the same install match. Resolved at start from
-//!   `/data/system/packages.list` (root) or `pm list packages -U` (shell).
-//!   There is no debug `applicationIdSuffix`, so one package name covers
-//!   every build type.
+//!   users / work profiles of the same install match. The app id is only
+//!   trusted ("crowned") after the APK that PackageManager installed for
+//!   `com.cloudorz.openmonitor` proved to be signed by the certificate baked
+//!   into the daemon ([`crate::auth`], [`crate::apk_sign`]). A different app
+//!   that took over the package name (ours uninstalled, theirs installed with
+//!   another key) is rejected. There is no debug `applicationIdSuffix`, so
+//!   one package name covers every build type; debug and release builds
+//!   differ in the expected certificate instead.
 //! * uid 0 — root already has more privilege than the daemon exposes;
 //!   this is also adbd under `adb root`.
 //! * the daemon's own uid — in shell mode this is 2000, which is what
@@ -24,20 +26,33 @@
 //!   Shizuku-authorised app escalate to root. Use `adb root` or the shell
 //!   daemon for host-side tooling against a root daemon.
 //!
-//! Lookups that fail (row gone, `/proc` unreadable) fail closed.
+//! Crowning runs at startup, again (rate limited) when an unknown uid
+//! connects — e.g. the app was reinstalled and got a new uid — and whenever
+//! the crowned APK file has disappeared (app updated or uninstalled). An
+//! update keeps the uid and the signing certificate, so it simply re-crowns.
+//!
+//! Lookups that fail (row gone, `/proc` unreadable, `pm` failing, APK
+//! unreadable or unsigned) fail closed.
 
 use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
+
+use crate::apk_sign;
 
 pub const APP_PACKAGE: &str = "com.cloudorz.openmonitor";
 
 /// Android multi-user stride: `uid = user_id * 100000 + app_id`.
 const PER_USER_RANGE: u32 = 100_000;
 
-/// Don't re-run package resolution (which may spawn `pm`) more often than
-/// this when an unknown uid knocks — e.g. after the app was reinstalled and
-/// got a new uid while the daemon kept running.
+/// Don't re-run crowning (which spawns `pm`) more often than this when an
+/// unknown uid knocks — e.g. after the app was reinstalled and got a new uid
+/// while the daemon kept running.
 const RESOLVE_RETRY: Duration = Duration::from_secs(10);
+
+/// Shorter retry while nothing is crowned at all (e.g. `pm` was not ready
+/// when the daemon started), so the app isn't locked out for long.
+const UNCROWNED_RETRY: Duration = Duration::from_secs(2);
 
 /// Uid of the socket whose local endpoint is `peer` and remote endpoint is
 /// `server`, read from `/proc/net/tcp6` then `/proc/net/tcp`.
@@ -101,93 +116,147 @@ fn normalize(a: SocketAddr) -> SocketAddr {
     }
 }
 
-/// App id of `pkg` from `/data/system/packages.list`
-/// (`<pkg> <uid> <debuggable> <data_dir> ...`). Exact name match.
-pub fn parse_packages_list(text: &str, pkg: &str) -> Option<u32> {
+/// App id and base APK path of `pkg` from `pm list packages -f -U <pkg>`
+/// output: `package:<apk path>=<pkg> uid:<uid>[,<uid>...]`. The path may
+/// itself contain `=` (`/data/app/~~AbC==/<pkg>-XyZ==/base.apk`), but a
+/// package name can't, so split at the last one. `pm` filters by substring,
+/// so the name must be matched exactly here.
+pub fn parse_pm_list_entry(text: &str, pkg: &str) -> Option<(u32, PathBuf)> {
     text.lines().find_map(|line| {
         let mut f = line.split_whitespace();
-        if f.next()? != pkg {
-            return None;
-        }
-        f.next()?.parse::<u32>().ok().map(|uid| uid % PER_USER_RANGE)
-    })
-}
-
-/// App id of `pkg` from `pm list packages -U <pkg>` output
-/// (`package:<pkg> uid:10234` or `uid:10234,1010234` on multi-user).
-/// `pm` filters by substring, so the name must be matched exactly here.
-pub fn parse_pm_list_uid(text: &str, pkg: &str) -> Option<u32> {
-    text.lines().find_map(|line| {
-        let mut f = line.split_whitespace();
-        if f.next()?.strip_prefix("package:")? != pkg {
+        let (path, name) = f.next()?.strip_prefix("package:")?.rsplit_once('=')?;
+        if name != pkg || !path.starts_with('/') {
             return None;
         }
         let uids = f.find_map(|t| t.strip_prefix("uid:"))?;
-        uids.split(',').next()?.trim().parse::<u32>().ok().map(|uid| uid % PER_USER_RANGE)
+        let uid = uids.split(',').next()?.trim().parse::<u32>().ok()?;
+        Some((uid % PER_USER_RANGE, PathBuf::from(path)))
     })
 }
 
-fn resolve_app_id() -> Option<u32> {
-    if let Some(id) = std::fs::read_to_string("/data/system/packages.list")
-        .ok()
-        .and_then(|t| parse_packages_list(&t, APP_PACKAGE))
-    {
-        return Some(id);
-    }
+fn resolve_package() -> Result<(u32, PathBuf), String> {
+    // One `pm` call yields uid and path together, so they describe the same
+    // install. Works as root and as shell.
     let (out, _) = crate::subproc::run(
-        &["pm", "list", "packages", "-U", APP_PACKAGE],
+        &["pm", "list", "packages", "-f", "-U", APP_PACKAGE],
         Duration::from_secs(5),
     );
-    parse_pm_list_uid(&String::from_utf8_lossy(&out), APP_PACKAGE)
+    parse_pm_list_entry(&String::from_utf8_lossy(&out), APP_PACKAGE)
+        .ok_or_else(|| format!("{APP_PACKAGE} is not installed (or `pm` failed)"))
+}
+
+/// The app id we trust, and the APK whose signature earned that trust.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Crown {
+    app_id: u32,
+    apk: PathBuf,
+}
+
+/// Resolve the package and verify its installed APK against `expected`.
+fn crown(expected: &[[u8; 32]]) -> Result<Crown, String> {
+    if expected.is_empty() {
+        return Err("daemon was built without OPENMONITOR_SIGNER_SHA256 and cannot verify the app".into());
+    }
+    let (app_id, apk) = resolve_package()?;
+    let signers = apk_sign::read_signers_from_path(&apk)
+        .map_err(|e| format!("{}: {e}", apk.display()))?;
+    apk_sign::verify(&signers, expected).map_err(|e| format!("signature mismatch: {e}"))?;
+    Ok(Crown { app_id, apk })
 }
 
 /// Accept-loop policy. Owned by the single listener thread, so no locking.
 pub struct PeerPolicy {
     own_uid: u32,
-    app_id: Option<u32>,
-    last_resolve: Instant,
+    expected: &'static [[u8; 32]],
+    crown: Option<Crown>,
+    /// Why the last crowning attempt failed (reported to rejected peers).
+    crown_error: String,
+    last_attempt: Instant,
 }
 
 impl PeerPolicy {
-    pub fn new() -> Self {
+    pub fn new(expected: &'static [[u8; 32]]) -> Self {
         let own_uid = unsafe { libc::getuid() };
-        let app_id = resolve_app_id();
-        match app_id {
-            Some(id) => log::info!("peer_uid: {APP_PACKAGE} app_id={id}, own uid={own_uid}"),
-            None => log::error!(
-                "peer_uid: could not resolve uid of {APP_PACKAGE}; only uid 0 / {own_uid} \
-                 may connect until it resolves"
-            ),
+        if expected.is_empty() {
+            log::error!(
+                "peer_uid: !!! built without OPENMONITOR_SIGNER_SHA256 — the {APP_PACKAGE} \
+                 app can NOT be verified and will be rejected; only uid 0 / {own_uid} may connect"
+            );
+        } else {
+            let list: Vec<String> = expected.iter().map(|d| apk_sign::hex(d)).collect();
+            log::info!("peer_uid: expected signer sha256 {}", list.join(","));
         }
-        Self { own_uid, app_id, last_resolve: Instant::now() }
+        let mut p = Self {
+            own_uid,
+            expected,
+            crown: None,
+            crown_error: String::new(),
+            last_attempt: Instant::now(),
+        };
+        p.recrown();
+        p
     }
 
-    /// Check a connecting socket's uid. Retries package resolution (rate
-    /// limited) on a miss so an app reinstall doesn't lock the app out.
-    pub fn allows(&mut self, uid: u32) -> bool {
-        if is_allowed(uid, self.own_uid, self.app_id) {
-            return true;
-        }
-        if self.last_resolve.elapsed() >= RESOLVE_RETRY {
-            self.last_resolve = Instant::now();
-            let fresh = resolve_app_id();
-            if fresh.is_some() && fresh != self.app_id {
-                log::info!("peer_uid: {APP_PACKAGE} app_id re-resolved {:?} → {fresh:?}", self.app_id);
-                self.app_id = fresh;
+    fn recrown(&mut self) {
+        self.last_attempt = Instant::now();
+        match crown(self.expected) {
+            Ok(c) => {
+                if self.crown.as_ref() != Some(&c) {
+                    log::info!(
+                        "peer_uid: {APP_PACKAGE} verified — app_id={} apk={} (own uid={})",
+                        c.app_id,
+                        c.apk.display(),
+                        self.own_uid
+                    );
+                }
+                self.crown = Some(c);
+                self.crown_error.clear();
+            }
+            Err(e) => {
+                log::error!("peer_uid: not trusting {APP_PACKAGE}: {e}");
+                self.crown = None;
+                self.crown_error = e;
             }
         }
-        is_allowed(uid, self.own_uid, self.app_id)
+    }
+
+    /// Decide whether a connection from `uid` may proceed. `Err` carries the
+    /// reason reported to the peer.
+    pub fn check(&mut self, uid: u32) -> Result<(), String> {
+        if uid == 0 || uid == self.own_uid {
+            return Ok(());
+        }
+        let app_id = uid % PER_USER_RANGE;
+        // Some(still installed?) when `uid` is the crowned app.
+        let crowned = self.crown.as_ref().filter(|c| c.app_id == app_id).map(|c| c.apk.is_file());
+        match crowned {
+            Some(true) => return Ok(()),
+            Some(false) => {
+                // Updated (new install dir) or uninstalled since we verified.
+                // Re-verify before trusting the uid again. Not rate limited:
+                // only the uid trusted a moment ago gets here.
+                log::info!("peer_uid: verified APK is gone (update/uninstall?) — re-verifying");
+                self.recrown();
+            }
+            None => {
+                let retry = if self.crown.is_some() { RESOLVE_RETRY } else { UNCROWNED_RETRY };
+                if self.last_attempt.elapsed() >= retry {
+                    self.recrown();
+                }
+            }
+        }
+        verdict(uid, self.crown.as_ref().map(|c| c.app_id), &self.crown_error)
     }
 }
 
-impl Default for PeerPolicy {
-    fn default() -> Self {
-        Self::new()
+/// Decision for a uid other than 0 / our own, given the crowned app id (if
+/// any) and the reason the last crowning failed.
+pub fn verdict(uid: u32, crowned_app_id: Option<u32>, crown_error: &str) -> Result<(), String> {
+    match crowned_app_id {
+        Some(id) if id == uid % PER_USER_RANGE => Ok(()),
+        Some(_) => Err(format!("uid {uid} is not the {APP_PACKAGE} app")),
+        None => Err(format!("{APP_PACKAGE} not verified: {crown_error}")),
     }
-}
-
-pub fn is_allowed(uid: u32, own_uid: u32, app_id: Option<u32>) -> bool {
-    uid == 0 || uid == own_uid || app_id == Some(uid % PER_USER_RANGE)
 }
 
 #[cfg(test)]
@@ -252,33 +321,37 @@ mod tests {
     }
 
     #[test]
-    fn packages_list_exact_match() {
-        let text = "com.cloudorz.openmonitor.evil 10555 0 /data/user/0/x default:targetSdkVersion=34 3003\n\
-                    com.cloudorz.openmonitor 1010234 1 /data/user/10/com.cloudorz.openmonitor default 3003\n";
-        assert_eq!(parse_packages_list(text, APP_PACKAGE), Some(10234));
-        assert_eq!(parse_packages_list("other 10001 0 /x\n", APP_PACKAGE), None);
+    fn pm_list_entry_exact_match_and_multi_user() {
+        let text = "package:/data/app/~~x==/com.cloudorz.openmonitor.evil-y==/base.apk=com.cloudorz.openmonitor.evil uid:10555\n\
+                    package:/data/app/~~AbC==/com.cloudorz.openmonitor-XyZ==/base.apk=com.cloudorz.openmonitor uid:10234,1010234\n";
+        assert_eq!(
+            parse_pm_list_entry(text, APP_PACKAGE),
+            Some((
+                10234,
+                PathBuf::from("/data/app/~~AbC==/com.cloudorz.openmonitor-XyZ==/base.apk")
+            ))
+        );
+        assert_eq!(
+            parse_pm_list_entry("package:/data/app/a/base.apk=com.cloudorz.openmonitor uid:1010042\n", APP_PACKAGE),
+            Some((10042, PathBuf::from("/data/app/a/base.apk")))
+        );
+        // No uid, no path, relative path, or `pm` error text.
+        assert_eq!(parse_pm_list_entry("package:/data/app/a/base.apk=com.cloudorz.openmonitor\n", APP_PACKAGE), None);
+        assert_eq!(parse_pm_list_entry("package:com.cloudorz.openmonitor uid:10042\n", APP_PACKAGE), None);
+        assert_eq!(parse_pm_list_entry("package:base.apk=com.cloudorz.openmonitor uid:10042\n", APP_PACKAGE), None);
+        assert_eq!(parse_pm_list_entry("Error: something\n", APP_PACKAGE), None);
     }
 
     #[test]
-    fn pm_list_exact_match_and_multi_user() {
-        let text = "package:com.cloudorz.openmonitor.evil uid:10555\n\
-                    package:com.cloudorz.openmonitor uid:10234,1010234\n";
-        assert_eq!(parse_pm_list_uid(text, APP_PACKAGE), Some(10234));
-        assert_eq!(parse_pm_list_uid("package:com.cloudorz.openmonitor uid:10042\n", APP_PACKAGE), Some(10042));
-        assert_eq!(parse_pm_list_uid("package:com.cloudorz.openmonitor\n", APP_PACKAGE), None);
-    }
-
-    #[test]
-    fn policy() {
-        // Root daemon: app (any user), root; not shell, not other apps.
-        assert!(is_allowed(10234, 0, Some(10234)));
-        assert!(is_allowed(1010234, 0, Some(10234)));
-        assert!(is_allowed(0, 0, Some(10234)));
-        assert!(!is_allowed(2000, 0, Some(10234)));
-        assert!(!is_allowed(10555, 0, Some(10234)));
-        // Shell daemon: adb-forward peers (shell) are accepted.
-        assert!(is_allowed(2000, 2000, Some(10234)));
-        // Unresolved app id fails closed for apps.
-        assert!(!is_allowed(10234, 2000, None));
+    fn verdict_policy() {
+        // Crowned app id, any user.
+        assert!(verdict(10234, Some(10234), "").is_ok());
+        assert!(verdict(1010234, Some(10234), "").is_ok());
+        // Other apps (and shell, for a root daemon) are rejected.
+        assert!(verdict(10555, Some(10234), "").is_err());
+        assert!(verdict(2000, Some(10234), "").is_err());
+        // Nothing crowned (unverified / wrong signer) fails closed, with the reason.
+        let err = verdict(10234, None, "signature mismatch").unwrap_err();
+        assert!(err.contains("signature mismatch"));
     }
 }

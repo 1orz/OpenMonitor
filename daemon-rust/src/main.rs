@@ -7,8 +7,8 @@
 //!
 //! Double-forks into the background, writes xLog-style pipe logs to
 //! `<data_dir>/daemon/daemon.log`, and serves length-prefixed JSON frames on
-//! `127.0.0.1:9876`. Mutual HMAC handshake is required before any frame other
-//! than `hello` / `server_hello` is honoured (see [`openmonitor_daemon::auth`]).
+//! `127.0.0.1:9876`. Only root, the daemon's own uid and the signature-verified
+//! OpenMonitor app may connect (see [`openmonitor_daemon::auth`]).
 
 use std::path::PathBuf;
 use std::process::ExitCode;

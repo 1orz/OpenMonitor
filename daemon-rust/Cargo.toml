@@ -14,7 +14,7 @@ path = "src/main.rs"
 
 # Library surface is kept so integration tests / fuzzers can drive the
 # protocol parsers without shelling out to the binary. Host tests (cargo test
-# on macOS/Linux x86_64) exercise the HMAC handshake + ipc framing.
+# on macOS/Linux x86_64) exercise the APK signature parser + ipc framing.
 [lib]
 name = "openmonitor_daemon"
 path = "src/lib.rs"
@@ -31,10 +31,8 @@ log = { version = "0.4", features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-# Daemon ↔ App handshake: HMAC-SHA256 challenge with constant-time compare.
-hmac = "0.13"
+# App identity: SHA-256 of the APK signing certificate (see src/apk_sign.rs).
 sha2 = "0.11"
-subtle = "2"
 
 # Phase 3.2 Stage C: full ASN.1 UPER decode of LTE/NR RRC PDUs via Hampi.
 # `asn1-compiler` (build-dep) ingests `asn1/lte_36331.asn` + `asn1/nr_38331.asn`

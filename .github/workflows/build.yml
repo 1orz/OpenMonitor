@@ -53,8 +53,8 @@ jobs:
         run: cargo test --lib
 
       # Debug builds need no secrets (fork PRs don't get any): they are signed
-      # with the default debug keystore and the Gradle build generates a
-      # random daemon handshake key.
+      # with the default debug keystore, whose certificate digest the Gradle
+      # build bakes into the debug daemon as its trusted app signer.
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
         with:

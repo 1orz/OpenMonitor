@@ -198,6 +198,8 @@ private enum class LaunchFailure {
     ShizukuUnavailable,
     DaemonLaunchTimeout,
     DaemonConnectTimeout,
+    /** The daemon is up but refuses this app (uid / signing certificate). */
+    DaemonRejected,
 }
 
 /**
@@ -274,6 +276,7 @@ private fun MonitorAppContent(
     val selectedMode by permissionManager.currentMode.collectAsStateWithLifecycle()
     var launchAttempt by remember { mutableIntStateOf(0) }
     var launchError by remember { mutableStateOf<LaunchFailure?>(null) }
+    var rejectionReason by remember { mutableStateOf("") }
     // Composable-lifetime scope used to detach the daemon launch from
     // the LaunchedEffect's structural-concurrency join. See the comment
     // on Step 2 below for the full rationale.
@@ -326,7 +329,13 @@ private fun MonitorAppContent(
             }
             val launched = outcome.await()
             if (!launched) {
-                launchError = LaunchFailure.DaemonLaunchTimeout
+                val rejected = monitorLauncher.lastRejectionReason
+                if (rejected != null) {
+                    rejectionReason = rejected
+                    launchError = LaunchFailure.DaemonRejected
+                } else {
+                    launchError = LaunchFailure.DaemonLaunchTimeout
+                }
                 return@LaunchedEffect
             }
             // `ensureRunning() == false` for ADB mode just means the
@@ -482,6 +491,7 @@ private fun MonitorAppContent(
             launchError?.let { failure ->
                 LaunchFailureDialog(
                     failure = failure,
+                    rejectionReason = rejectionReason,
                     onRetry = {
                         launchError = null
                         launchAttempt++ // rekeys the LaunchedEffect
@@ -515,18 +525,20 @@ private fun MonitorAppContent(
 @Composable
 private fun LaunchFailureDialog(
     failure: LaunchFailure,
+    rejectionReason: String,
     onRetry: () -> Unit,
     onPickAnotherMode: () -> Unit,
 ) {
-    val messageRes = when (failure) {
-        LaunchFailure.ShizukuUnavailable -> R.string.startup_failure_shizuku
-        LaunchFailure.DaemonLaunchTimeout -> R.string.startup_failure_launch_timeout
-        LaunchFailure.DaemonConnectTimeout -> R.string.startup_failure_connect_timeout
+    val message = when (failure) {
+        LaunchFailure.ShizukuUnavailable -> stringResource(R.string.startup_failure_shizuku)
+        LaunchFailure.DaemonLaunchTimeout -> stringResource(R.string.startup_failure_launch_timeout)
+        LaunchFailure.DaemonConnectTimeout -> stringResource(R.string.startup_failure_connect_timeout)
+        LaunchFailure.DaemonRejected -> stringResource(R.string.daemon_rejected_body, rejectionReason)
     }
     AlertDialog(
         onDismissRequest = onRetry,
         title = { Text(text = stringResource(R.string.startup_failure_title)) },
-        text = { Text(text = stringResource(messageRes)) },
+        text = { Text(text = message) },
         confirmButton = {
             TextButton(onClick = onRetry) {
                 Text(text = stringResource(R.string.startup_failure_retry))
