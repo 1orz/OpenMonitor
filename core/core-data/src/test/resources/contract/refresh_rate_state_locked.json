@@ -1,0 +1,11 @@
+{
+  "vendor": "oplus",
+  "current_hz_x100": 12000,
+  "rates": [
+    60,
+    90,
+    120
+  ],
+  "locked_hz": 120,
+  "ltpo": true
+}

@@ -1,0 +1,6 @@
+{
+  "type": "response",
+  "id": 18,
+  "ok": false,
+  "err": "pid not found"
+}

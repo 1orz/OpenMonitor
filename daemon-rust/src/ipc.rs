@@ -1451,6 +1451,9 @@ fn default_live_true() -> bool {
 }
 
 #[cfg(test)]
+mod contract_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::net::TcpListener;

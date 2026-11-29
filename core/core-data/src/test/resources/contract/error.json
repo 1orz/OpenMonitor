@@ -1,0 +1,5 @@
+{
+  "type": "error",
+  "code": 400,
+  "msg": "parse: unknown variant `bogus`"
+}

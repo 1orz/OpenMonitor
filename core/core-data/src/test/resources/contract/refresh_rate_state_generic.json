@@ -1,0 +1,9 @@
+{
+  "vendor": "generic",
+  "current_hz_x100": -1,
+  "rates": [
+    60
+  ],
+  "locked_hz": null,
+  "ltpo": null
+}

@@ -1,0 +1,7 @@
+{
+  "type": "auth_fail",
+  "code": "rejected",
+  "reason": "uid 10555 is not the app",
+  "daemon_version": "0.2.0",
+  "git_commit": "abc1234"
+}
