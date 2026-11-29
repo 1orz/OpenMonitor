@@ -25,4 +25,8 @@
     <string name="alert_cooldown_value">%1$d 分鐘</string>
     <string name="alert_overlay_flash_title">螢幕邊緣閃爍</string>
     <string name="alert_overlay_flash_desc">觸發警報時在螢幕上短暫閃爍紅色邊框（需要懸浮窗權限）</string>
+    <string name="alert_perm_notifications_missing">OpenMonitor 的通知已關閉，警示無法顯示。</string>
+    <string name="alert_perm_overlay_missing">缺少懸浮視窗權限，無法閃爍螢幕邊緣。</string>
+    <string name="alert_perm_open_settings">開啟設定</string>
+    <string name="alert_perm_grant">授權</string>
 </resources>

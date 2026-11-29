@@ -25,4 +25,8 @@
     <string name="alert_cooldown_value">%1$d 分</string>
     <string name="alert_overlay_flash_title">画面端をフラッシュ</string>
     <string name="alert_overlay_flash_desc">アラート発生時に画面に赤い枠を短く点滅表示（オーバーレイ権限が必要）</string>
+    <string name="alert_perm_notifications_missing">OpenMonitor の通知がオフのため、アラートを表示できません。</string>
+    <string name="alert_perm_overlay_missing">オーバーレイ権限がないため、画面の縁を点滅できません。</string>
+    <string name="alert_perm_open_settings">設定を開く</string>
+    <string name="alert_perm_grant">許可</string>
 </resources>

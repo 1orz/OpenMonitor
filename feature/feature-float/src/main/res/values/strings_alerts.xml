@@ -25,4 +25,8 @@
     <string name="alert_cooldown_value">%1$d min</string>
     <string name="alert_overlay_flash_title">Flash screen edge</string>
     <string name="alert_overlay_flash_desc">Briefly flash a red frame over the screen when an alert fires (needs overlay permission)</string>
+    <string name="alert_perm_notifications_missing">Notifications are off for OpenMonitor, so alerts cannot be shown.</string>
+    <string name="alert_perm_overlay_missing">Overlay permission is missing, so the screen edge cannot flash.</string>
+    <string name="alert_perm_open_settings">Open settings</string>
+    <string name="alert_perm_grant">Grant</string>
 </resources>

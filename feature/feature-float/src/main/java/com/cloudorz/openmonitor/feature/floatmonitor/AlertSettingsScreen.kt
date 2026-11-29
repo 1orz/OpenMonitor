@@ -1,5 +1,13 @@
 package com.cloudorz.openmonitor.feature.floatmonitor
 
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,17 +25,26 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.cloudorz.openmonitor.core.common.PrivilegeMode
 import com.cloudorz.openmonitor.core.data.alert.AlertConfig
 import com.cloudorz.openmonitor.core.data.alert.AlertRule
 import com.cloudorz.openmonitor.core.data.alert.AlertRuleType
@@ -43,7 +60,24 @@ fun AlertSettingsScreen(
     viewModel: AlertSettingsViewModel = hiltViewModel(),
 ) {
     val config by viewModel.config.collectAsStateWithLifecycle()
-    val basicMode = viewModel.isBasicMode
+    val mode by viewModel.currentMode.collectAsStateWithLifecycle()
+    val basicMode = mode == PrivilegeMode.BASIC
+
+    // Alerts are delivered as notifications (and optionally an overlay
+    // flash); without those permissions they are dropped silently, so
+    // surface the gap here. Re-checked on resume, i.e. after returning
+    // from system settings.
+    val context = LocalContext.current
+    var permTick by remember { mutableIntStateOf(0) }
+    val notificationsAllowed = remember(permTick) { alertNotificationsAllowed(context) }
+    val overlayAllowed = remember(permTick) { Settings.canDrawOverlays(context) }
+    LifecycleResumeEffect(Unit, LocalLifecycleOwner.current) {
+        permTick++
+        onPauseOrDispose { }
+    }
+    val notificationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { permTick++ }
 
     Column(
         modifier = Modifier
@@ -61,8 +95,21 @@ fun AlertSettingsScreen(
         SwitchRow(
             title = stringResource(R.string.alert_settings_enable),
             checked = config.enabled,
-            onCheckedChange = viewModel::setEnabled,
+            onCheckedChange = { enabled ->
+                viewModel.setEnabled(enabled)
+                if (enabled && needsNotificationRuntimeRequest(context)) {
+                    notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            },
         )
+
+        if (config.enabled && !notificationsAllowed) {
+            PermissionWarningRow(
+                text = stringResource(R.string.alert_perm_notifications_missing),
+                action = stringResource(R.string.alert_perm_open_settings),
+                onAction = { openNotificationSettings(context) },
+            )
+        }
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 
@@ -103,9 +150,76 @@ fun AlertSettingsScreen(
             summary = stringResource(R.string.alert_overlay_flash_desc),
             checked = config.overlayFlash,
             enabled = config.enabled,
-            onCheckedChange = viewModel::setOverlayFlash,
+            onCheckedChange = { value ->
+                viewModel.setOverlayFlash(value)
+                if (value && !overlayAllowed) openOverlaySettings(context)
+            },
         )
+
+        if (config.enabled && config.overlayFlash && !overlayAllowed) {
+            PermissionWarningRow(
+                text = stringResource(R.string.alert_perm_overlay_missing),
+                action = stringResource(R.string.alert_perm_grant),
+                onAction = { openOverlaySettings(context) },
+            )
+        }
     }
+}
+
+@Composable
+private fun PermissionWarningRow(
+    text: String,
+    action: String,
+    onAction: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(8.dp))
+        TextButton(onClick = onAction) {
+            Text(text = action)
+        }
+    }
+}
+
+/** App-level notification switch plus, on 13+, the POST_NOTIFICATIONS grant. */
+private fun alertNotificationsAllowed(context: Context): Boolean =
+    NotificationManagerCompat.from(context).areNotificationsEnabled() &&
+        !needsNotificationRuntimeRequest(context)
+
+private fun needsNotificationRuntimeRequest(context: Context): Boolean =
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+        PackageManager.PERMISSION_GRANTED
+
+private fun openNotificationSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }
+}
+
+private fun openOverlaySettings(context: Context) {
+    val intent = Intent(
+        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+        "package:${context.packageName}".toUri(),
+    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }
+        .onFailure {
+            runCatching {
+                context.startActivity(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+        }
 }
 
 @Composable

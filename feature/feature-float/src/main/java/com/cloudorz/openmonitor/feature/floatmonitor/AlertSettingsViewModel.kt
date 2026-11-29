@@ -19,8 +19,7 @@ class AlertSettingsViewModel @Inject constructor(
     val config: StateFlow<AlertConfig> = repository.config
 
     /** CPU temperature comes from the daemon; BASIC mode usually has none. */
-    val isBasicMode: Boolean
-        get() = permissionManager.currentMode.value == PrivilegeMode.BASIC
+    val currentMode: StateFlow<PrivilegeMode> = permissionManager.currentMode
 
     fun setEnabled(enabled: Boolean) = repository.setEnabled(enabled)
 
