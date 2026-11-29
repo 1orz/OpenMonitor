@@ -39,6 +39,9 @@
 // configuration time. A plain `cargo build` without the env var yields a
 // daemon that rejects the app (fail closed) and says so in its log.
 
+import java.security.KeyStore
+import java.security.MessageDigest
+
 plugins {
     alias(libs.plugins.android.library)
 }
@@ -170,10 +173,10 @@ listOf("Debug", "Release").forEach { variant ->
             val signerSha256 = override.ifEmpty {
                 val (storePath, storePassword, alias) = signing
                 val storeFile = File(storePath)
-                val keyStore = listOf(java.security.KeyStore.getDefaultType(), "PKCS12", "JKS").distinct()
+                val keyStore = listOf(KeyStore.getDefaultType(), "PKCS12", "JKS").distinct()
                     .firstNotNullOfOrNull { type ->
                         runCatching {
-                            java.security.KeyStore.getInstance(type).apply {
+                            KeyStore.getInstance(type).apply {
                                 storeFile.inputStream().use { load(it, storePassword.toCharArray()) }
                             }
                         }.getOrNull()
@@ -181,7 +184,7 @@ listOf("Debug", "Release").forEach { variant ->
                     ?: throw GradleException("daemon-rust: cannot open keystore $storePath to derive the expected app signer")
                 val cert = keyStore.getCertificate(alias)
                     ?: throw GradleException("daemon-rust: no certificate for alias '$alias' in $storePath")
-                java.security.MessageDigest.getInstance("SHA-256").digest(cert.encoded)
+                MessageDigest.getInstance("SHA-256").digest(cert.encoded)
                     .joinToString("") { "%02x".format(it) }
             }
             logger.lifecycle("daemon-rust ($buildType): expected app signer sha256 = $signerSha256")
