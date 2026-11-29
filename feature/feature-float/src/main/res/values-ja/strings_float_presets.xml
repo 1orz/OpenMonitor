@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="float_presets_title">プリセット</string>
+    <string name="float_presets_desc">プリセットをタップするとオーバーレイが切り替わります。</string>
+    <string name="float_preset_gaming">ゲーム（FPS のみ）</string>
+    <string name="float_preset_benchmark">ベンチマーク（CPU/GPU/温度）</string>
+    <string name="float_preset_status_bar">ステータスバー（ミニモニター）</string>
+    <string name="float_preset_builtin">組み込み</string>
+    <string name="float_preset_save_current">現在のレイアウトをプリセットとして保存</string>
+    <string name="float_preset_name_hint">プリセット名</string>
+    <string name="float_preset_save">保存</string>
+    <string name="float_preset_cancel">キャンセル</string>
+    <string name="float_preset_delete">プリセットを削除</string>
+    <string name="float_preset_saved">プリセットを保存しました</string>
+    <string name="float_preset_save_empty">保存する前に少なくとも 1 つのモニターをオンにしてください</string>
+    <string name="float_preset_applied">プリセットを適用しました</string>
+    <string name="float_app_rules_title">アプリ別プリセット</string>
+    <string name="float_app_rules_auto">自動で切り替え</string>
+    <string name="float_app_rules_auto_desc">アプリが前面にある間、そのプリセットを適用します</string>
+    <string name="float_app_rules_usage_hint">ベーシックモードで前面のアプリを検出するには「使用状況へのアクセス」が必要です。</string>
+    <string name="float_app_rules_on_leave">アプリを離れたとき</string>
+    <string name="float_app_rules_previous">以前のレイアウトに戻す</string>
+    <string name="float_app_rules_add">アプリを追加</string>
+    <string name="float_app_rules_empty">まだアプリが登録されていません。</string>
+    <string name="float_app_rules_remove">ルールを削除</string>
+    <string name="float_app_pick_title">アプリを選択</string>
+    <string name="float_app_search_hint">アプリを検索</string>
+    <string name="float_app_pick_preset">%1$s のプリセット</string>
+    <string name="float_app_loading">アプリを読み込み中…</string>
+</resources>

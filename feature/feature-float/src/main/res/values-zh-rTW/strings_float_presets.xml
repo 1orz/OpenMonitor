@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="float_presets_title">預設組合</string>
+    <string name="float_presets_desc">輕觸預設組合即可切換懸浮窗版面。</string>
+    <string name="float_preset_gaming">遊戲（僅幀率）</string>
+    <string name="float_preset_benchmark">跑分（CPU/GPU/溫度）</string>
+    <string name="float_preset_status_bar">狀態列（迷你監視器）</string>
+    <string name="float_preset_builtin">內建</string>
+    <string name="float_preset_save_current">將目前版面儲存為預設組合</string>
+    <string name="float_preset_name_hint">預設組合名稱</string>
+    <string name="float_preset_save">儲存</string>
+    <string name="float_preset_cancel">取消</string>
+    <string name="float_preset_delete">刪除預設組合</string>
+    <string name="float_preset_saved">已儲存預設組合</string>
+    <string name="float_preset_save_empty">請先開啟至少一個監視器再儲存預設組合</string>
+    <string name="float_preset_applied">已套用預設組合</string>
+    <string name="float_app_rules_title">依應用程式切換</string>
+    <string name="float_app_rules_auto">自動切換</string>
+    <string name="float_app_rules_auto_desc">應用程式位於前景時自動套用其預設組合</string>
+    <string name="float_app_rules_usage_hint">基本模式需要「使用情況存取權」才能偵測前景應用程式。</string>
+    <string name="float_app_rules_on_leave">離開應用程式時</string>
+    <string name="float_app_rules_previous">還原先前的版面</string>
+    <string name="float_app_rules_add">新增應用程式</string>
+    <string name="float_app_rules_empty">尚未設定任何應用程式。</string>
+    <string name="float_app_rules_remove">移除規則</string>
+    <string name="float_app_pick_title">選擇應用程式</string>
+    <string name="float_app_search_hint">搜尋應用程式</string>
+    <string name="float_app_pick_preset">%1$s 的預設組合</string>
+    <string name="float_app_loading">正在載入應用程式…</string>
+</resources>

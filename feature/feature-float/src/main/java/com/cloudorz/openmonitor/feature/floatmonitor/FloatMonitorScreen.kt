@@ -92,6 +92,7 @@ fun FloatMonitorScreen(
             onToggleMonitor = viewModel::onToggleMonitor,
             onToggleFpsDecimal = viewModel::onToggleFpsDecimal,
             onOpenAlphaSettings = onOpenAlphaSettings,
+            snackbarHostState = snackbarHostState,
         )
         SnackbarHost(
             hostState = snackbarHostState,
@@ -108,6 +109,7 @@ private fun FloatMonitorScreenContent(
     onToggleMonitor: (FloatMonitorType, Boolean) -> Unit,
     onToggleFpsDecimal: (FloatMonitorType, Boolean) -> Unit,
     onOpenAlphaSettings: () -> Unit,
+    snackbarHostState: SnackbarHostState,
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
@@ -235,6 +237,15 @@ private fun FloatMonitorScreenContent(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        }
+
+        item(key = "presets") {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+            FloatPresetsSection(
+                snackbarHostState = snackbarHostState,
+                canShowOverlay = canShowOverlay,
+                modifier = Modifier.padding(top = 8.dp, bottom = 16.dp),
+            )
         }
     }
 }
