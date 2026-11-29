@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Empty state -->
+    <string name="feature_events_empty_title">No events yet</string>
+    <string name="feature_events_empty_hint">Events appear as the modem signals transitions</string>
+
+    <!-- Row content -->
+    <string name="feature_events_row_unknown_kind">Unknown event</string>
+
+    <!-- Outcome chip labels (also used for accessibility) -->
+    <string name="feature_events_outcome_success">Success</string>
+    <string name="feature_events_outcome_failure">Failure</string>
+    <string name="feature_events_outcome_in_progress">In progress</string>
+
+    <!-- Detail sheet headers -->
+    <string name="feature_events_detail_header_meta">Event</string>
+    <string name="feature_events_detail_header_details">Details</string>
+    <string name="feature_events_detail_no_details">No structured details for this event.</string>
+
+    <!-- Detail field labels -->
+    <string name="feature_events_field_timestamp">Time</string>
+    <string name="feature_events_field_rat">RAT</string>
+    <string name="feature_events_field_category">Category</string>
+    <string name="feature_events_field_outcome">Outcome</string>
+    <string name="feature_events_field_kind">Kind</string>
+
+</resources>

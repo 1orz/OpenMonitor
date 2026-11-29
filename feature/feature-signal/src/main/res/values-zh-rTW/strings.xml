@@ -1,0 +1,230 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- 頂層 / 導航 -->
+    <string name="feature_signal_no_value">—</string>
+    <string name="feature_signal_section_title">蜂巢網路</string>
+
+    <!-- 標籤頁 -->
+    <string name="feature_signal_tab_network">網路</string>
+    <string name="feature_signal_tab_diagnostics">診斷</string>
+    <string name="feature_signal_tab_overview">裝置</string>
+    <string name="feature_signal_tab_signaling">信令</string>
+    <string name="feature_signal_tab_events">事件</string>
+    <string name="feature_signal_diag_serving_network_title">服務網路</string>
+    <string name="feature_signal_diag_field_network_mode">網路模式</string>
+    <string name="feature_signal_diag_modem_identity_title">數據機</string>
+
+
+    <!-- 即時 DIAG（v3 Phase C — 透過 AF_QIPCRTR 直讀 modem） -->
+    <string name="feature_signal_diag_status_title">DIAG 工作階段</string>
+    <string name="feature_signal_diag_status_loading">正在連線到 daemon DIAG…</string>
+    <string name="feature_signal_diag_status_unavailable">此機型不支援 modem 直讀，使用 Telephony API 資料。</string>
+    <string name="feature_signal_diag_field_nas">NAS 服務（訊號/小區）</string>
+    <string name="feature_signal_diag_field_dms">DMS 服務（裝置資訊）</string>
+    <string name="feature_signal_diag_field_servers_announced">已宣告服務數</string>
+    <string name="feature_signal_diag_signal_title">即時訊號（modem 直讀）</string>
+    <string name="feature_signal_diag_signal_loading">正在輪詢 NAS_GET_SIGNAL_INFO…</string>
+    <string name="feature_signal_diag_signal_no_service">modem 回報無服務（未插 SIM、飛航模式或脫網）。</string>
+    <string name="feature_signal_diag_signal_last_update_template">%.1f 秒前更新</string>
+    <string name="feature_signal_diag_field_baseband">基頻版本</string>
+    <string name="feature_signal_diag_field_operating_mode">運作模式</string>
+    <string name="feature_signal_diag_band_caps_title">頻段能力</string>
+    <string name="feature_signal_diag_field_lte_band_bitmask">LTE 頻段位元圖</string>
+    <string name="feature_signal_diag_field_supported_bands">支援頻段</string>
+    <string name="feature_signal_diag_field_nr5g_bands">NR5G FR1 頻段</string>
+    <!-- Phase A2: 服務小區 + RF 頻段 -->
+    <string name="feature_signal_diag_serving_title">服務小區（modem）</string>
+    <string name="feature_signal_diag_field_operator_name">電信業者</string>
+    <string name="feature_signal_diag_field_plmn">PLMN</string>
+    <string name="feature_signal_diag_field_nr5g_serving">NR5G 服務小區</string>
+    <string name="feature_signal_diag_field_mcc_mnc">MCC/MNC</string>
+    <string name="feature_signal_diag_field_tac">TAC</string>
+    <string name="feature_signal_diag_field_nci">NCI</string>
+    <string name="feature_signal_diag_field_pci">PCI</string>
+    <string name="feature_signal_diag_field_nr5g_arfcn">NR5G ARFCN</string>
+    <string name="feature_signal_diag_rf_title">RF 頻段 / 通道</string>
+    <string name="feature_signal_diag_rf_no_data">modem 未回報啟用的 RF 頻段。</string>
+    <string name="feature_signal_diag_field_rf_band_label">頻段</string>
+    <string name="feature_signal_diag_field_lte_ca_active">LTE CA 啟用</string>
+
+    <!-- Phase 2 增量:LTE 服務細胞 + 每 Rx 鏈路(僅 modem 直讀) -->
+    <string name="feature_signal_diag_field_lte_serving">LTE 服務細胞</string>
+    <string name="feature_signal_diag_field_lte_global_cell_id">全域細胞 ID</string>
+    <string name="feature_signal_diag_field_lte_ue_state">UE 狀態</string>
+    <string name="feature_signal_diag_value_lte_idle">閒置</string>
+    <string name="feature_signal_diag_rx_chain_title">接收鏈路</string>
+    <string name="feature_signal_diag_field_rx_phase">相位</string>
+    <string name="feature_signal_diag_field_tx_chain">發射</string>
+    <string name="feature_signal_diag_field_tx_in_traffic">業務中</string>
+
+    <!-- SIM 切換 chip -->
+    <string name="feature_signal_sim_chip_n">卡 %1$d</string>
+
+    <!-- 權限橫幅 -->
+    <string name="feature_signal_perm_banner_title_both">需要電話與位置權限</string>
+    <string name="feature_signal_perm_banner_title_phone">需要電話狀態權限</string>
+    <string name="feature_signal_perm_banner_title_location">需要位置權限</string>
+    <string name="feature_signal_perm_banner_explain">未授權時無法讀取 SIM、基地台標識與訊號強度。</string>
+    <string name="feature_signal_perm_banner_grant">授權</string>
+
+    <!-- 網路頁空狀態 -->
+    <string name="feature_signal_network_no_service_title">無訊號</string>
+    <string name="feature_signal_network_no_service_hint">請插入 SIM 卡或關閉飛航模式</string>
+    <string name="feature_signal_serving_status_searching">正在搜尋網路</string>
+    <string name="feature_signal_serving_status_unregistered">未註冊（僅訊號）</string>
+    <string name="feature_signal_serving_status_no_sim">無 SIM 卡（modem 掃描）</string>
+    <string name="feature_signal_serving_status_airplane">飛航模式 / 射頻關閉</string>
+    <string name="feature_signal_serving_status_emergency">僅限緊急通話</string>
+    <string name="feature_signal_serving_status_banner">顯示實測訊號 — 未接入該基地台</string>
+    <string name="feature_signal_sim_chip_no_sim">無 SIM</string>
+    <string name="feature_signal_network_unknown_rat">未知制式：%1$s</string>
+
+    <!-- 段標題 -->
+    <string name="feature_signal_section_serving_neighbor">服務/鄰區</string>
+    <string name="feature_signal_section_serving_config">服務小區配置</string>
+    <string name="feature_signal_section_real_rsrp">服務小區訊號</string>
+    <string name="feature_signal_section_sim_n">SIM %1$d</string>
+
+    <!-- 指標 -->
+    <string name="feature_signal_metric_rsrp">RSRP</string>
+    <string name="feature_signal_metric_rsrq">RSRQ</string>
+    <string name="feature_signal_metric_rssi">RSSI</string>
+    <string name="feature_signal_metric_sinr">SINR</string>
+    <string name="feature_signal_metric_app_dl">App DL</string>
+    <string name="feature_signal_metric_app_ul">App UL</string>
+
+    <!-- 電池欄位 -->
+    <!-- 硬體欄位 -->
+    <!-- 系統欄位 -->
+    <!-- 表格欄名 -->
+    <string name="feature_signal_csv_header_pci">PCI</string>
+    <string name="feature_signal_csv_header_earfcn">EARFCN</string>
+    <string name="feature_signal_csv_header_nrarfcn">NRARFCN</string>
+    <string name="feature_signal_csv_header_band">頻段</string>
+    <string name="feature_signal_csv_header_rsrp">RSRP</string>
+    <string name="feature_signal_csv_header_rsrq">RSRQ</string>
+    <string name="feature_signal_csv_header_sinr">SINR</string>
+    <string name="feature_signal_csv_header_ss_rsrp">SS-RSRP</string>
+    <string name="feature_signal_csv_header_ss_rsrq">SS-RSRQ</string>
+    <string name="feature_signal_csv_header_ss_sinr">SS-SINR</string>
+
+    <!-- 服務小區欄位標籤 -->
+    <string name="feature_signal_field_tac">TAC</string>
+    <string name="feature_signal_field_eci">ECI</string>
+    <string name="feature_signal_field_cqi">CQI</string>
+    <string name="feature_signal_field_bandwidth_mhz">頻寬 (MHz)</string>
+    <string name="feature_signal_field_lac">LAC</string>
+    <string name="feature_signal_field_ci">CI</string>
+    <string name="feature_signal_field_arfcn">ARFCN</string>
+    <string name="feature_signal_field_bsic">BSIC</string>
+    <string name="feature_signal_field_rxlev">RxLev</string>
+    <string name="feature_signal_field_psc">PSC</string>
+    <string name="feature_signal_field_uarfcn">UARFCN</string>
+    <string name="feature_signal_field_rscp">RSCP</string>
+    <string name="feature_signal_field_nci">NCI</string>
+    <string name="feature_signal_field_nr_bands">NR 頻段</string>
+    <string name="feature_signal_metric_ss_rsrp">SS-RSRP</string>
+    <string name="feature_signal_metric_ss_rsrq">SS-RSRQ</string>
+    <string name="feature_signal_metric_ss_sinr">SS-SINR</string>
+    <string name="feature_signal_metric_csi_rsrp">CSI-RSRP</string>
+
+    <string name="feature_signal_format_unit_mhz_value">%1$s MHz</string>
+
+    <!-- 單位格式 -->
+    <string name="feature_signal_format_unit_dbm">%1$s dBm</string>
+    <string name="feature_signal_format_unit_db">%1$s dB</string>
+    <!-- SIM 標籤頁 -->
+    <string name="feature_signal_sim_key_data_net">資料網路</string>
+    <string name="feature_signal_sim_key_voice_net">語音網路</string>
+    <!-- 權限模式徽章 -->
+    <string name="signal_mode_basic">一般</string>
+    <string name="signal_mode_adb">ADB</string>
+    <string name="signal_mode_shizuku">Shizuku</string>
+    <string name="signal_mode_root">Root</string>
+    <string name="signal_mode_change">切換</string>
+    <string name="signal_mode_coverage_pct">%1$d%% 欄位可用</string>
+    <string name="signal_mode_badge_cd">權限模式 %1$s,欄位覆蓋率 %2$d%%。輕點切換。</string>
+
+    <!-- 診斷 -->
+    <string name="signal_diagnostics_title">欄位可用性</string>
+    <string name="signal_diagnostics_hint">輕點任一行可查看鎖定或不支援的原因說明。</string>
+    <string name="signal_diagnostics_section_serving">服務小區</string>
+    <string name="signal_diagnostics_section_nr">5G NR</string>
+    <string name="signal_diagnostics_section_device">設備</string>
+    <string name="signal_diagnostics_section_advanced">進階</string>
+    <string name="signal_diagnostics_explain_available">目前模式下此欄位可用。</string>
+    <string name="signal_diagnostics_explain_locked_template">升級至 %1$s 模式以解鎖此欄位。</string>
+
+    <string name="signal_diag_field_pci">PCI</string>
+    <string name="signal_diag_field_earfcn">EARFCN</string>
+    <string name="signal_diag_field_band">頻段</string>
+    <string name="signal_diag_field_rsrp">RSRP</string>
+    <string name="signal_diag_field_rsrq">RSRQ</string>
+    <string name="signal_diag_field_sinr">SINR</string>
+    <string name="signal_diag_field_tac">TAC</string>
+    <string name="signal_diag_field_eci">ECI</string>
+    <string name="signal_diag_field_neighbors">鄰區</string>
+    <string name="signal_diag_field_nci">NCI</string>
+    <string name="signal_diag_field_nrarfcn">NRARFCN</string>
+    <string name="signal_diag_field_ss_rsrp">SS-RSRP</string>
+    <string name="signal_diag_field_csi_rsrp">CSI-RSRP</string>
+    <string name="signal_diag_field_nr_freq_range">NR 頻段類別</string>
+    <string name="signal_diag_field_ca_matrix">CA 矩陣</string>
+    <string name="signal_diag_field_nsa_state">NSA 精確狀態</string>
+    <string name="signal_diag_field_imei_per_slot">分卡 IMEI</string>
+    <string name="signal_diag_field_set_preferred_network">設定偏好網路類型</string>
+    <string name="signal_diag_field_modem_diag">Modem DIAG 訊令</string>
+    <string name="signal_diag_field_band_lock">鎖頻段</string>
+    <string name="signal_diag_chip_cd">%1$s</string>
+
+    <string name="signal_status_available">可用</string>
+    <string name="signal_status_locked_template">需要 %1$s</string>
+    <string name="signal_status_unsupported_modem">本機型不支援</string>
+    <string name="signal_status_unsupported_phase3">Phase 3 v3</string>
+    <string name="signal_status_unsupported_phase4">Phase 4</string>
+
+    <string name="signal_section_ca_matrix">載波聚合矩陣</string>
+    <string name="signal_section_locked">目前模式無法讀取此區段。</string>
+    <string name="signal_section_empty">本機型暫無此資料。</string>
+    <string name="signal_field_nr_freq_range">NR 頻段類別</string>
+    <string name="signal_field_nr_state">NSA 狀態</string>
+    <string name="signal_nr_freq_low">Low</string>
+    <string name="signal_nr_freq_mid">Mid</string>
+    <string name="signal_nr_freq_high">High</string>
+    <string name="signal_nr_freq_mmwave">mmWave</string>
+    <string name="signal_ca_pci">PCI</string>
+    <string name="signal_ca_band">頻段</string>
+    <string name="signal_ca_bandwidth">頻寬</string>
+    <string name="signal_ca_status">狀態</string>
+    <string name="signal_conn_primary">主載波</string>
+    <string name="signal_conn_secondary">輔載波</string>
+    <string name="signal_conn_none">無</string>
+    <string name="signal_ca_single">單載波</string>
+    <string name="signal_ca_multi_template">%1$dCC</string>
+    <string name="signal_ca_primary_only_note">僅主載波 — 本機未回報聚合載波詳情</string>
+    <string name="signal_ca_carrier_index">carrier[%1$d]</string>
+    <string name="signal_ca_role_pcc">PCC</string>
+    <string name="signal_ca_role_scc">SCC</string>
+    <string name="signal_ca_role_none">—</string>
+    <string name="signal_ca_state_activated">Configured Activated</string>
+    <string name="signal_ca_state_deactivated">Configured Deactivated</string>
+    <string name="signal_ca_state_dl">DL 狀態</string>
+    <string name="signal_ca_state_ul">UL 狀態</string>
+    <string name="signal_ca_bandwidth_dl">DL 頻寬</string>
+    <string name="signal_ca_bandwidth_ul">UL 頻寬</string>
+    <string name="signal_ca_ul_channel">UL 頻點</string>
+
+    <string name="signal_section_modem">數據機</string>
+    <string name="signal_section_ims">VoLTE / IMS</string>
+    <string name="signal_field_baseband">基頻版本</string>
+    <string name="signal_field_ril_impl">RIL 實作</string>
+    <string name="signal_field_volte_enabled">VoLTE</string>
+    <string name="signal_field_vt_enabled">視訊通話</string>
+    <string name="signal_field_wfc_enabled">Wi-Fi 通話</string>
+
+    <string name="signal_field_unavailable">—</string>
+    <string name="signal_value_yes">已啟用</string>
+    <string name="signal_value_no">未啟用</string>
+
+</resources>

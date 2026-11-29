@@ -1,0 +1,40 @@
+*.iml
+.gradle
+/local.properties
+/.idea
+.vscode
+.DS_Store
+/build
+/*/build
+/*/*/build
+/captures
+.externalNativeBuild
+.cxx
+*.apk
+*.ap_
+*.dex
+*.class
+*.jar
+!gradle/wrapper/gradle-wrapper.jar
+*.aar
+/app/release
+
+.kotlin/
+
+# Daemon build artifacts (built by Gradle task)
+/app/src/main/jniLibs/
+/app/src/main/assets/daemon/daemon-commit.txt
+
+# Signing material — never commit
+*.jks
+*.keystore
+
+# Rust daemon-rust build artifacts
+/daemon-rust/target/
+/daemon-rust/Cargo.lock
+
+/*.data
+/*.trace
+
+# Claude Code worktrees / per-session scratch dirs
+.claude/worktrees/

@@ -1,0 +1,344 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="app_name">OpenMonitor</string>
+    <!-- Permission Guide Screen -->
+
+    <string name="mode_root_title">ROOT Mode</string>
+    <string name="mode_root_tag">All features available</string>
+
+    <string name="mode_shizuku_title">Shizuku Mode</string>
+    <string name="mode_shizuku_tag">FPS / Process etc. available</string>
+
+    <string name="mode_basic_title">Basic Mode</string>
+    <string name="mode_basic_tag">Basic monitoring available</string>
+
+    <!-- Permission Guide Screen - detection results -->
+    <string name="guide_probing">Detecting available permissions\u2026</string>
+    <string name="guide_select_mode">Select Permission Mode</string>
+    <string name="guide_use_mode">Use %1$s Mode</string>
+    <string name="guide_badge_recommended">Recommended</string>
+    <string name="mode_root_detected">%1$s detected</string>
+    <string name="mode_root_su_detected">su binary detected</string>
+    <string name="mode_root_not_detected">No root framework detected</string>
+    <string name="mode_shizuku_running">Shizuku running</string>
+    <string name="mode_shizuku_auth_root">Root auth</string>
+    <string name="mode_shizuku_auth_adb">ADB mode</string>
+    <string name="mode_shizuku_pending">pending authorization</string>
+    <string name="mode_shizuku_installed_not_running">Shizuku installed but not running</string>
+    <string name="mode_shizuku_not_installed">Shizuku not installed</string>
+    <string name="mode_adb_subtitle">Manually start the daemon via ADB</string>
+    <string name="mode_basic_subtitle">No permission, basic monitor only</string>
+    <string name="shizuku_wait_title">Waiting for Shizuku</string>
+    <string name="shizuku_wait_desc">Tap [Allow] in the Shizuku authorization dialog.\n\nIf Shizuku is not running, please start it first and try again.</string>
+
+    <!-- Quick Settings Tile -->
+    <string name="tile_label">OpenMonitor</string>
+
+    <!-- Storage Screen -->
+    <string name="partitions">Partitions</string>
+
+    <!-- Network Screen -->
+    <string name="network_connected">Connected</string>
+    <string name="network_disconnected">Disconnected</string>
+    <string name="realtime_speed">Real-time Speed</string>
+    <string name="download">Download</string>
+    <string name="upload">Upload</string>
+    <string name="total_traffic">Total Traffic</string>
+    <string name="total_received">Total Received</string>
+    <string name="total_sent">Total Sent</string>
+    <string name="wifi_details">WiFi Details</string>
+    <string name="signal_strength">Signal Strength</string>
+    <string name="network_signal_bars">Signal Bars</string>
+    <string name="link_speed">Link Speed</string>
+    <string name="frequency">Frequency</string>
+    <string name="ip_address">IP Address</string>
+    <string name="network_location_hint">Location permission required to view SSID and BSSID</string>
+    <string name="network_unknown">Unknown</string>
+    <string name="network_wifi_perm_banner_title">WiFi details locked</string>
+    <string name="network_wifi_perm_banner_explain">SSID and BSSID are hidden until location access is granted.</string>
+    <string name="network_wifi_perm_banner_grant">Grant</string>
+
+    <!-- Widget -->
+    <string name="widget_cpu_label" translatable="false">CPU</string>
+    <string name="widget_ram_label" translatable="false">RAM</string>
+    <string name="widget_placeholder_percent" translatable="false">--%</string>
+    <string name="widget_placeholder_temp" translatable="false">--°C</string>
+
+    <!-- Permission Setup Screen -->
+    <string name="perm_setup_title">Grant Required Permissions</string>
+    <string name="perm_setup_subtitle">OpenMonitor needs the following permissions to work properly. All permissions are required.</string>
+    <string name="perm_overlay_title">Overlay (Float Window)</string>
+    <string name="perm_overlay_desc">Display real-time monitors over other apps</string>
+    <string name="perm_usage_title">Usage Stats Access</string>
+    <string name="perm_usage_desc">Read battery usage and app usage statistics</string>
+    <string name="perm_battery_title">Ignore Battery Optimization</string>
+    <string name="perm_battery_desc">Prevent the system from killing the monitoring service in background</string>
+    <string name="perm_notification_title">Notifications</string>
+    <string name="perm_notification_desc">Show foreground service notifications for monitoring</string>
+    <string name="perm_install_title">Install Unknown Apps</string>
+    <string name="perm_install_desc">Required to install in-app update packages</string>
+    <string name="perm_location_title">Location (Optional)</string>
+    <string name="perm_location_desc">Required to display WiFi SSID and BSSID in network monitor</string>
+    <string name="perm_cellular_title">Cellular Signal Access</string>
+    <string name="perm_cellular_desc">Read SIM, network type, and cell info (PCI/RSRP) for the signal monitor. Data stays on-device.</string>
+    <string name="perm_optional_section">Optional</string>
+
+    <!-- Auto-grant banner (Root / Shizuku only) -->
+    <string name="perm_autograntbanner_title">Auto-grant permissions</string>
+    <string name="perm_autograntbanner_desc">Skip the manual taps below — use your privileged channel to grant all of them in one shot.</string>
+    <string name="perm_autograntbanner_running">Granting…</string>
+    <string name="perm_autograntbanner_done">Done. If anything below is still red, your ROM gated it — flip those manually.</string>
+    <string name="perm_autograntbanner_run">Grant all</string>
+    <string name="perm_autograntbanner_retry">Retry</string>
+    <string name="perm_go_grant">Go to Grant</string>
+    <string name="perm_start">Start Using</string>
+    <string name="perm_grant_all_hint">Please grant all permissions above to continue</string>
+
+    <!-- Daemon launch -->
+    <string name="daemon_launching">Deploying monitor service…</string>
+    <string name="daemon_launch_failed">Monitor service failed to start</string>
+    <string name="daemon_retry">Retry</string>
+    <string name="daemon_fallback_basic">Continue in Basic Mode</string>
+    <string name="daemon_label">Daemon</string>
+
+    <!-- Per-step launch progress + failure messages (mode picker) -->
+    <string name="guide_checking_root">Checking root permission…</string>
+    <string name="guide_checking_shizuku">Binding to Shizuku…</string>
+    <string name="guide_root_unavailable_title">Root not granted</string>
+    <string name="guide_root_unavailable_body">No root response within 5 s. Open your root manager (KernelSU / Magisk / APatch), allow OpenMonitor, and tap Retry.</string>
+    <string name="guide_shizuku_unavailable_title">Shizuku not ready</string>
+    <string name="guide_shizuku_unavailable_body">The Shizuku binder didn\'t respond within 5 s. Make sure Shizuku Manager is running and the permission is granted, then retry.</string>
+    <string name="guide_daemon_launch_timeout_body">The monitor daemon didn\'t finish starting within 5 s. Retry, or switch to Basic Mode.</string>
+
+    <!-- Navigation titles -->
+    <string name="nav_back">Back</string>
+    <string name="nav_fps_detail">FPS Detail</string>
+    <string name="nav_fps_thread_usage">Thread Usage</string>
+    <string name="nav_process_detail">Process Detail</string>
+    <string name="nav_float_monitor">Float Monitor</string>
+    <string name="nav_float_alpha_settings">Window transparency</string>
+    <string name="nav_signal">Cellular Signal</string>
+    <string name="nav_signaling">Cellular Signaling</string>
+    <string name="nav_events">Cellular Events</string>
+    <string name="nav_key_attestation">Key Attestation</string>
+    <string name="nav_debug_log">Debug Log</string>
+    <string name="nav_hardware_info">Hardware Info</string>
+    <string name="nav_cpu_analysis">CPU Analysis</string>
+
+    <!-- Feature list -->
+    <string name="feature_hardware_info">Hardware Info</string>
+    <string name="feature_battery">Battery</string>
+    <string name="feature_fps_recording">FPS Recording</string>
+    <string name="feature_process_monitor">Process Monitor</string>
+    <string name="feature_float_monitor">Float Monitor</string>
+    <string name="feature_network_monitor">Network Status</string>
+    <string name="feature_signal_entry">Cellular Signal</string>
+    <string name="feature_signaling_entry">Cellular Signaling</string>
+    <string name="feature_events_entry">Cellular Events</string>
+    <string name="feature_key_attestation">Key Attestation</string>
+    <string name="feature_debug_log">Debug Log</string>
+
+    <!-- Settings -->
+    <string name="settings_switch_mode">Running Mode</string>
+    <!-- Daemon row uptime + identity. %1$s = HH:MM:SS, %2$s = root|shell, %3$d = uid -->
+    <string name="settings_daemon_running_format">running: %1$s · %2$s(%3$d)</string>
+    <string name="settings_detecting">Detecting…</string>
+    <string name="settings_running">Running</string>
+    <string name="settings_not_running">Not Running</string>
+    <string name="settings_not_detected">Not Detected</string>
+    <string name="settings_daemon_launch_unknown">—</string>
+    <string name="settings_daemon_launch_root">ROOT</string>
+    <string name="settings_daemon_launch_shizuku">Shizuku</string>
+    <string name="settings_daemon_launch_adb">ADB</string>
+    <string name="settings_daemon_launcher_libsu">Root (libsu)</string>
+    <string name="settings_daemon_launcher_kernelsu">Root (KernelSU)</string>
+    <string name="settings_daemon_launcher_magisk">Root (Magisk)</string>
+    <string name="settings_daemon_launcher_sui">Shell (KernelSU sui)</string>
+    <!-- Second line shown only when daemon commit ≠ app commit. "%1$s" = app version, "%2$s" = app commit. -->
+    <string name="settings_daemon_version_mismatch">⚠ App: v%1$s@%2$s</string>
+    <!-- Daemon details dialog -->
+    <string name="settings_daemon_details_title">Daemon Details</string>
+    <string name="settings_daemon_field_version">Version</string>
+    <string name="settings_daemon_field_commit">Commit</string>
+    <string name="settings_daemon_field_mode">Launch Mode</string>
+    <string name="settings_daemon_field_identity">Identity</string>
+    <string name="settings_daemon_field_pid">PID</string>
+    <string name="settings_daemon_field_uptime">Uptime</string>
+    <string name="settings_daemon_identity_root">root (UID 0)</string>
+    <string name="settings_daemon_identity_shell">shell (UID 2000)</string>
+    <string name="settings_daemon_close">Close</string>
+    <!-- Settings groups -->
+    <string name="settings_group_software">Software Settings</string>
+    <string name="settings_group_software_update">Software Updates</string>
+    <string name="settings_group_about">About</string>
+    <string name="settings_dual_cell">Dual-cell Battery</string>
+    <string name="settings_cpu_calc_mode">CPU Usage Mode</string>
+    <string name="settings_cpu_calc_normalized">Normalized</string>
+    <string name="settings_cpu_calc_top_style">Top-style</string>
+    <string name="settings_cpu_calc_normalized_desc">Divide system CPU by core count, range 0–100%.</string>
+    <string name="settings_cpu_calc_top_style_desc">Sum across cores like top, an 8-core SoC can reach 800%.</string>
+    <string name="settings_high_sampling_rate">High sampling rate</string>
+    <string name="settings_hide_from_recents">Hide from Recents</string>
+    <string name="settings_hide_from_recents_summary">Prevent the app from being swiped away in the recents screen</string>
+    <!-- Theme settings -->
+    <string name="settings_theme">Theme</string>
+    <string name="settings_theme_summary">Colors, dark mode, page scale</string>
+    <string name="settings_color_mode">Color Mode</string>
+    <string name="settings_theme_mode_system">Auto</string>
+    <string name="settings_theme_mode_light">Light</string>
+    <string name="settings_theme_mode_dark">Dark</string>
+    <string name="settings_theme_mode_amoled">AMOLED</string>
+    <string name="settings_color_style">Color Style</string>
+    <string name="settings_color_spec">Color Spec</string>
+    <string name="settings_page_scale">Page Scale</string>
+
+    <string name="settings_up_to_date">Already up to date</string>
+    <string name="app_description">Lightweight, modern Android system monitor. Real-time hardware status · FPS recording · Process management · Float window · Widget, fully supports Root / Shizuku / ADB.</string>
+    <string name="settings_version_current">Installed: %s</string>
+    <string name="settings_version_latest">Latest: %s</string>
+    <string name="settings_version_switch">Switch to channel latest: %s</string>
+    <string name="settings_check_failed">Check failed</string>
+    <string name="settings_check_update">Check for updates</string>
+    <!-- Update dialog -->
+    <string name="update_dialog_title">Update to %s</string>
+    <string name="update_dialog_no_changelog">No release notes.</string>
+    <string name="update_dialog_download">Download</string>
+    <string name="update_dialog_cancel_download">Cancel</string>
+    <string name="update_dialog_install">Install</string>
+    <string name="update_dialog_retry">Retry</string>
+    <string name="update_dialog_close">Close</string>
+    <string name="update_dialog_minimize">Continue in background</string>
+    <string name="update_dialog_ready_to_install">Ready to install (build %d)</string>
+    <string name="update_dialog_failed_reason">Download failed: %s</string>
+    <string name="settings_language">Language</string>
+    <string name="settings_language_system">Follow System</string>
+    <string name="settings_version_format">Version %s</string>
+    <string name="settings_adb_setup">ADB Daemon Setup</string>
+    <string name="settings_adb_run_cmd">Run the following command in terminal to start the daemon:</string>
+    <string name="settings_copy_command">Copy Command</string>
+    <string name="settings_check_connection">Check Connection</string>
+    <string name="settings_auto_detect_hint">Will auto-detect connection after start</string>
+    <string name="settings_haptic_feedback">Haptic Feedback</string>
+
+    <!-- Mode names -->
+    <string name="mode_root">Root Mode</string>
+    <string name="mode_adb">ADB Mode</string>
+    <string name="mode_shizuku">Shizuku Mode</string>
+    <string name="mode_basic">Basic Mode</string>
+
+    <!-- Log Screen -->
+    <string name="log_pause">Pause</string>
+    <string name="log_resume">Resume</string>
+    <string name="log_paused_banner">Paused — tap to resume</string>
+    <string name="log_copy_all">Copy all</string>
+    <string name="log_clear">Clear</string>
+    <string name="log_clear_all">Clear all logs</string>
+    <string name="log_clear_all_message">Delete every log segment on disk? This wipes both live and historical archives and cannot be undone.</string>
+    <string name="log_clear_all_confirm">Clear all</string>
+    <string name="log_clear_current_message">Clear the logs in the current view? This cannot be undone.</string>
+    <string name="log_clear_current_confirm">Clear</string>
+    <string name="log_realtime">Realtime</string>
+    <string name="log_source">Source:</string>
+    <string name="log_level">Level:</string>
+    <string name="log_empty">No logs</string>
+
+    <!-- Splash Screen -->
+    <string name="splash_select_mode">Select Running Mode</string>
+    <string name="splash_mode_desc">Root mode provides full system info, basic mode reads limited data</string>
+    <string name="splash_checking_root">Checking Root Permission</string>
+    <string name="splash_grant_root">Grant permission in Root manager…</string>
+    <string name="splash_root_denied">Root Permission Denied</string>
+    <string name="splash_root_denied_detail">Root not detected. Please check:\n\n1. Device is rooted\n2. Root manager (e.g. Magisk/KernelSU) is installed\n3. Permission was granted in the authorization dialog</string>
+    <string name="splash_retry">Retry</string>
+    <string name="splash_use_basic">Use Basic Mode</string>
+    <string name="splash_go_back">Back</string>
+
+    <!-- Startup Loading Steps -->
+    <string name="startup_initializing">Initializing…</string>
+    <string name="startup_checking_shizuku">Checking Shizuku service…</string>
+    <string name="startup_deploying_daemon">Deploying monitor daemon…</string>
+    <string name="startup_connecting_daemon">Connecting to daemon…</string>
+    <string name="startup_almost_ready">Almost ready…</string>
+    <!-- Launch-phase failure dialog (per-step timeout in MainActivity) -->
+    <string name="startup_failure_title">Couldn\'t finish launch</string>
+    <string name="startup_failure_shizuku">Shizuku didn\'t respond within 1.6 s. Confirm Shizuku Manager is running and the permission is granted, then retry.</string>
+    <string name="startup_failure_launch_timeout">The privileged daemon didn\'t start within 5 s. This usually means root / Shizuku revoked the grant mid-launch, or the ADB launch command hasn\'t been run yet.</string>
+    <string name="startup_failure_connect_timeout">The daemon process started but the local socket didn\'t come up within 1.5 s. Retry, or pick a different mode.</string>
+    <string name="startup_failure_retry">Retry</string>
+    <string name="startup_failure_pick_mode">Pick another mode</string>
+
+    <!-- Bottom Navigation -->
+    <string name="nav_features">Features</string>
+    <string name="nav_overview">Overview</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Mode descriptions (shown only inside the mode dropdown options) -->
+    <string name="mode_root_description">Full access via Magisk / KernelSU.</string>
+    <string name="mode_adb_description">Start daemon via ADB. FPS / process available.</string>
+    <string name="mode_shizuku_description">Shell access via Shizuku. Recommended.</string>
+    <string name="mode_basic_description">No privileges. FPS unavailable.</string>
+
+    <!-- About Screen -->
+    <string name="about_title">About OpenMonitor</string>
+    <string name="about_version">Version</string>
+    <string name="about_commit">Commit</string>
+    <string name="about_author">Author</string>
+    <string name="about_copied">Copied</string>
+    <string name="about_source_code">GitHub Project Page</string>
+
+    <!-- Agreement Screen -->
+    <string name="agreement_scroll_hint">Please read to the bottom to continue</string>
+    <string name="agreement_accept">Agree and Continue</string>
+    <string name="agreement_accept_countdown">Agree and Continue (%1$ds)</string>
+    <string name="agreement_decline">Decline &amp; Exit</string>
+
+    <!-- Setup Stepper -->
+    <string name="stepper_agreement">Agreement</string>
+    <string name="stepper_permissions">Permissions</string>
+    <string name="stepper_mode">Mode</string>
+
+    <!-- Join Group -->
+    <string name="settings_group_community">Community</string>
+    <string name="join_telegram">Telegram Group</string>
+    <string name="join_qq_group">QQ Group</string>
+    <string name="qq_group_number">Group: %1$s</string>
+    <string name="qq_group_copied">QQ group number copied</string>
+    <string name="qq_not_installed">QQ not installed</string>
+    <string name="join_qq_channel">QQ Channel</string>
+    <string name="qq_channel_copied">QQ channel ID copied</string>
+    <string name="community_join_us">Join us</string>
+    <string name="community_label_qq_group">QQ Group</string>
+    <string name="community_label_qq_channel">QQ Channel</string>
+    <string name="community_label_telegram">Telegram</string>
+    <string name="community_toast_qq_group">Copied QQ group number, opening…</string>
+    <string name="community_toast_qq_channel">Copied QQ channel ID, opening…</string>
+    <string name="community_toast_telegram">Copied Telegram, opening…</string>
+
+    <!-- Update channel -->
+    <string name="settings_update_channel">Update channel</string>
+    <string name="settings_update_channel_stable">Stable</string>
+    <string name="settings_update_channel_beta">Beta</string>
+    <string name="settings_update_channel_alpha">Alpha</string>
+
+    <!-- Download mirror (for users behind GFW). Brand names not translated. -->
+    <string name="settings_download_mirror">Download mirror</string>
+    <string name="settings_download_mirror_official">GitHub (Official)</string>
+    <string name="settings_download_mirror_official_desc">api.github.com / github.com — original source.</string>
+    <string name="settings_download_mirror_ghfast_desc">Free mirror with global CDN. Recommended in mainland China.</string>
+    <string name="settings_download_mirror_ghproxy_net_desc">Cloudflare-fronted mirror. Falls back if others are slow.</string>
+    <!-- TCP-probe status badges appended after each mirror description. -->
+    <string name="settings_download_mirror_probing">probing…</string>
+    <string name="settings_download_mirror_unreachable">unreachable</string>
+
+    <!-- Open Source Licenses -->
+    <string name="settings_open_source_licenses">Open Source Licenses</string>
+    <string name="licenses_summary" tools:ignore="PluralsCandidate">This app uses %1$d open source libraries</string>
+
+    <!-- Stop service action -->
+    <string name="action_stop_service">Stop Service</string>
+    <string name="action_stop_service_confirm_title">Stop Monitoring Service?</string>
+    <string name="action_stop_service_confirm_body">The daemon will be killed and the floating overlay will close. Reopen the app to restart monitoring.</string>
+    <string name="action_stop_service_confirm_ok">Stop</string>
+    <string name="action_cancel">Cancel</string>
+
+</resources>

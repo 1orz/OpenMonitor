@@ -1,0 +1,479 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Power Screen -->
+    <string name="battery_info">Battery Info</string>
+    <string name="battery_health">Battery Health</string>
+    <string name="temperature">Temperature</string>
+    <string name="duration">Duration</string>
+
+    <!-- FPS Screen -->
+    <string name="recording">Recording</string>
+    <string name="no_recording_sessions">No recording sessions</string>
+    <string name="avg_fps_format">Avg %.1f FPS</string>
+    <string name="delete">Delete</string>
+    <plurals name="fps_selected_count">
+        <item quantity="one">%d selected</item>
+        <item quantity="other">%d selected</item>
+    </plurals>
+    <string name="fps_select_all">Select All</string>
+    <string name="fps_cancel">Cancel</string>
+    <string name="fps_confirm">OK</string>
+    <string name="fps_chart_series_options">Series Options</string>
+    <string name="fps_rename">Rename</string>
+    <string name="fps_session_name">Session Name</string>
+    <string name="fps_unknown_app">Unknown App</string>
+    <string name="fps_start_from_float">Tap FPS float window to start recording</string>
+    <string name="fps_float_toggle_title">FPS Float Window</string>
+    <string name="fps_float_toggle_desc">Show real-time FPS counter overlay</string>
+    <string name="fps_delete_confirm_title">Delete Session</string>
+    <string name="fps_delete_confirm_msg">Are you sure you want to delete this recording session?</string>
+    <string name="fps_countdown">Countdown %ds</string>
+    <string name="fps_recording_progress">%1$s elapsed, %2$s remaining</string>
+    <string name="fps_chart_frame_time">Frame Time</string>
+    <string name="fps_chart_per_frame">Per-frame time</string>
+    <string name="fps_chart_cpu_usage">CPU / GPU Usage</string>
+    <string name="fps_chart_cpu_gpu_freq">CPU / GPU Frequency</string>
+    <string name="fps_chart_gpu_freq_usage">GPU Frequency / Usage</string>
+    <string name="fps_chart_memory">Memory Usage</string>
+    <string name="fps_chart_power">Power / Battery</string>
+    <string name="fps_chart_battery_current">Battery Current</string>
+    <string name="fps_chart_temperature">Temperature</string>
+    <string name="fps_chart_jank">Jank Count</string>
+    <string name="fps_chart_options_title">Chart Options</string>
+    <!-- FPS Chart Section Labels -->
+    <string name="fps_section_fps_temp">FPS</string>
+    <string name="fps_section_frame_time">Frame Time</string>
+    <string name="fps_section_cpu_gpu">CPU / GPU</string>
+    <string name="fps_section_cpu_gpu_freq">CPU / GPU Freq</string>
+    <string name="fps_section_jank">Jank</string>
+    <string name="fps_section_power">Power</string>
+    <string name="fps_section_current">Current</string>
+    <string name="fps_section_temperature">Temperature</string>
+    <string name="fps_section_ddr_freq">DDR Freq</string>
+    <string name="fps_section_gpu_freq_usage">GPU Freq / Usage</string>
+    <string name="fps_section_cpu_cycles">CPU Cycles</string>
+    <string name="fps_section_memory">Memory</string>
+    <string name="fps_section_thread_usage">Thread Usage</string>
+    <string name="fps_thread_usage_entry_subtitle">Per-thread CPU usage timeline</string>
+    <string name="fps_thread_usage_empty">No thread samples recorded</string>
+    <string name="fps_series_mem_usage">Mem Usage</string>
+    <string name="fps_series_mem_used">Mem Used</string>
+    <!-- FPS Session Detail -->
+    <string name="fps_detail_platform">Platform</string>
+    <string name="fps_detail_model">Model</string>
+    <string name="fps_detail_os">OS</string>
+    <string name="fps_detail_resolution">Render resolution</string>
+    <string name="fps_detail_created">Created</string>
+    <string name="fps_stat_max">MAX</string>
+    <string name="fps_stat_min">MIN</string>
+    <string name="fps_stat_avg">AVG</string>
+    <string name="fps_stat_variance">Std Dev</string>
+    <string name="fps_stat_smoothness">\u226545FPS</string>
+    <string name="fps_stat_low">5% Low</string>
+    <string name="fps_stat_source_battery">Battery</string>
+    <string name="fps_stat_power">Power</string>
+    <string name="fps_stat_average">Average</string>
+    <string name="fps_stat_max_temp">MAX Temp</string>
+    <string name="fps_stat_smoothness_unit">Smoothness</string>
+    <string name="fps_stat_total">Total</string>
+    <string name="fps_stat_one_percent_low">1% Low</string>
+    <string name="fps_stat_cv">CV</string>
+    <string name="fps_stat_avg_temp">Avg Temp</string>
+    <string name="fps_stat_max_power">Max Power</string>
+    <string name="fps_score_title">Performance Score</string>
+    <string name="fps_score_beta_info">About this score</string>
+    <string name="fps_score_beta_disclaimer">Beta release — for reference only.</string>
+    <string name="fps_score_grade_s_desc">Excellent</string>
+    <string name="fps_score_grade_a_desc">Good</string>
+    <string name="fps_score_grade_b_desc">Average</string>
+    <string name="fps_score_grade_c_desc">Below Avg</string>
+    <string name="fps_score_grade_d_desc">Poor</string>
+    <string name="fps_score_insufficient_data">Too few samples</string>
+    <string name="fps_score_label_stability">Stability</string>
+    <string name="fps_score_label_low">Low</string>
+    <string name="fps_score_label_thermal">Thermal</string>
+    <!-- FPS Series Labels -->
+    <string name="fps_series_power">Power</string>
+    <string name="fps_series_capacity">Capacity</string>
+    <string name="fps_series_current">Current</string>
+    <string name="fps_series_bat_temp">Battery</string>
+    <string name="fps_series_jank">Jank</string>
+    <string name="fps_series_big_jank">BigJank</string>
+    <string name="fps_series_cpu_temp">CPU Temp</string>
+    <string name="fps_series_gpu_temp">GPU Temp</string>
+    <string name="fps_series_cpu_usage">CPU Usage</string>
+    <string name="fps_series_gpu_usage">GPU Usage</string>
+    <string name="fps_series_per_core_curves">Per-core Curves</string>
+    <string name="fps_series_ddr_freq">DDR</string>
+    <string name="fps_chart_ddr_freq">DDR Frequency</string>
+    <string name="fps_cpu_cycles_src_measured">Measured (PMU) · per-cluster effective compute</string>
+    <string name="fps_cpu_cycles_src_effective">Effective clock (freq-residency integral, busy-weighted)</string>
+    <string name="fps_cpu_cycles_src_estimated">Estimate (load × frequency)</string>
+    <string name="fps_series_cpu_cycles_total">Total</string>
+    <!-- FPS Export -->
+    <string name="fps_share">Share</string>
+    <string name="fps_share_as_image">Share Image</string>
+    <string name="fps_share_as_csv">Share CSV</string>
+    <string name="fps_share_failed">Share failed</string>
+    <string name="fps_save_as_image">Save Image</string>
+    <string name="fps_save_as_csv">Save CSV</string>
+    <string name="fps_saved_to_downloads">Saved to Downloads/%1$s</string>
+    <string name="fps_save_failed">Save failed</string>
+    <string name="fps_chart_fullscreen">Fullscreen</string>
+    <string name="fps_app_timeline">App Timeline</string>
+    <string name="fps_chart_options">Chart Options</string>
+    <string name="fps_series_options">Series Options</string>
+    <string name="nav_back">Back</string>
+
+    <!-- Float Monitor Screen -->
+    <string name="permission_required_toast">Please grant overlay or accessibility permission first</string>
+
+    <!-- FloatMonitorType display names -->
+    <string name="monitor_load">Load Monitor</string>
+    <string name="monitor_process">Process Monitor</string>
+    <string name="monitor_thread">Thread Monitor</string>
+    <string name="monitor_mini">Mini Monitor</string>
+    <string name="monitor_fps">FPS Recorder</string>
+    <string name="monitor_temperature">Temperature Monitor</string>
+
+    <!-- FloatMonitorType descriptions -->
+    <string name="monitor_load_desc">CPU/GPU/RAM/Battery dashboard</string>
+    <string name="monitor_process_desc">Top CPU process list</string>
+    <string name="monitor_thread_desc">Most CPU-intensive threads of current app</string>
+    <string name="monitor_mini_desc">Single line: CPU%%/GPU%%/Temp/FPS/Current</string>
+    <string name="monitor_fps_desc">Real-time FPS counter</string>
+    <string name="monitor_temperature_desc">Multi-sensor temperature values</string>
+
+    <!-- FloatMonitorType info texts -->
+    <string name="monitor_load_info">Displays a real-time dashboard of CPU, GPU, memory, and battery load. Presented as four arc gauges in a 2x2 grid for intuitive system resource overview.</string>
+    <string name="monitor_process_info">Shows the top 5 processes by CPU usage, including process name and CPU percentage. Helps quickly identify high-load processes.</string>
+    <string name="monitor_thread_info">Shows the threads with the highest CPU usage in the current foreground app. Useful for deep analysis of app performance bottlenecks.</string>
+    <string name="monitor_mini_info">Ultra-minimal single-line mode showing CPU%%/GPU%%/Temp/FPS/Real-time current. Takes up minimal screen space, ideal for daily monitoring.</string>
+    <string name="monitor_fps_info">Real-time frame rate counter with large font displaying current FPS and jank count statistics. Ideal for game and animation performance testing.</string>
+    <string name="monitor_temperature_info">Displays real-time readings from multiple temperature sensors including CPU, GPU, and battery zones. Used for monitoring device thermal conditions.</string>
+
+    <!-- CPU Screen -->
+    <string name="cpu_monitor_title">CPU Monitor</string>
+    <string name="refresh">Refresh</string>
+    <string name="online_cores_format">Online cores: %1$d/%2$d</string>
+    <string name="core_status">Core Status</string>
+    <string name="governor">Governor</string>
+    <string name="unknown">Unknown</string>
+    <string name="frequency_range">Frequency Range</string>
+    <string name="avg_load">Avg Load</string>
+    <string name="avg_frequency">Avg Frequency</string>
+    <string name="cpu_cache_info">Cache Info</string>
+    <string name="l1d_cache">L1 Data</string>
+    <string name="l1i_cache">L1 Instruction</string>
+    <string name="l2_cache">L2</string>
+    <string name="l3_cache">L3</string>
+    <string name="arm_neon">ARM NEON</string>
+    <string name="supported">Supported</string>
+    <string name="not_supported">Not Supported</string>
+    <string name="cpu_features">CPU Features</string>
+    <string name="soc_hardware_id">Hardware</string>
+    <string name="soc_architecture">Architecture</string>
+    <string name="soc_abi">ABI</string>
+    <string name="soc_cpu_config">CPU Config</string>
+    <string name="soc_memory">Memory</string>
+    <string name="soc_bandwidth">Bandwidth</string>
+    <string name="soc_channels">Channels</string>
+
+    <!-- Battery Screen -->
+    <string name="battery_status">Status</string>
+    <string name="battery_charging">Charging</string>
+    <string name="battery_discharging">Discharging</string>
+    <string name="battery_hour">h</string>
+    <string name="battery_minute">m</string>
+    <string name="battery_current">Current</string>
+    <string name="battery_technology">Technology</string>
+    <string name="battery_capacity_health">Capacity &amp; Health</string>
+    <string name="battery_design_capacity">Design Capacity</string>
+    <string name="battery_current_energy">Current Energy</string>
+    <string name="battery_usage_history">Usage History</string>
+    <string name="battery_total_energy">Total Energy</string>
+    <string name="battery_avg_temp">Avg Temp</string>
+    <string name="battery_voltage">Voltage</string>
+    <string name="battery_charge_status">Charge Status</string>
+    <string name="battery_not_charging">Not Charging</string>
+    <string name="battery_avg_power">Avg Power</string>
+    <string name="battery_screen_on_time">Screen On</string>
+    <string name="battery_estimated_life">Est. Life</string>
+    <string name="battery_usage_scenario">Usage Breakdown</string>
+    <string name="battery_usage_avg_stat">AVG: %1$.2fW, %2$.1f°C</string>
+    <string name="battery_usage_max_stat">MAX: %1$.1f°C</string>
+    <string name="battery_duration_hm">%1$dh%2$dm</string>
+    <string name="battery_duration_ms">%1$dm%2$ds</string>
+    <string name="battery_duration_m">%1$dm</string>
+    <string name="battery_app_clone_label">%1$s (clone)</string>
+    <string name="battery_calibration_title">Power calibration</string>
+    <string name="battery_calibration_current_value">Current value: %1$s</string>
+    <string name="battery_calibration_pending">Awaiting first discharge sample for auto-detect</string>
+    <string name="battery_calibration_description">Raw sysfs power is multiplied by this signed value to reach watts. Use Re-detect to re-run the magnitude-bucket heuristic on the next discharge sample.</string>
+    <string name="battery_calibration_preset_linux">1 (Linux µA, discharge negative)</string>
+    <string name="battery_calibration_preset_oem_ma">-1000 (OEM mA, discharge positive)</string>
+    <string name="battery_calibration_preset_oem_mv_ma">-1000000 (OEM mV×mA)</string>
+    <string name="battery_calibration_action_redetect">Re-detect</string>
+    <string name="battery_calibration_action_cancel">Cancel</string>
+    <string name="battery_no_usage_data">No usage data yet</string>
+    <string name="battery_no_usage_data_recording_off">No usage data. Turn on Recording above and wait a few minutes for samples to accumulate.</string>
+    <string name="battery_export_csv">Export CSV</string>
+    <string name="battery_recording_enabled">Record battery history</string>
+    <string name="battery_recording_description">Store charge/discharge curves locally, even when OpenMonitor is closed.</string>
+    <string name="battery_recording_prompt_off">Turn this on to start saving history. Charts and per-app usage will appear once samples accumulate.</string>
+    <string name="battery_recording_prompt_waiting">Recording on. Charts will fill in after a few minutes of samples.</string>
+    <string name="battery_clear_history">Clear history</string>
+    <string name="battery_clear_history_description">Delete all charge/discharge CSV segments on disk.</string>
+    <string name="battery_clear_history_title">Clear battery history?</string>
+    <string name="battery_clear_history_confirm">This removes every recorded charge / discharge segment. Recording continues if enabled.</string>
+    <string name="battery_clear_history_action">Clear</string>
+    <string name="battery_stop_recording_title">Stop recording?</string>
+    <string name="battery_stop_recording_confirm">The daemon will stop appending to CSV. Existing history is kept.</string>
+    <string name="battery_stop_recording_action">Stop</string>
+    <string name="battery_more_options">More options</string>
+    <string name="float_alpha_settings">Window transparency</string>
+    <string name="float_alpha_settings_description">Applies to load, process, thread, temperature, and the control panel</string>
+    <string name="float_alpha_normal">Normal</string>
+    <string name="float_alpha_pinned">When pinned</string>
+    <string name="float_mini_position_title">Mini Monitor Position</string>
+    <string name="float_mini_position_desc">Choose an edge and offset so the mini monitor clears your notch or punch-hole.</string>
+    <string name="float_mini_anchor_top">Top</string>
+    <string name="float_mini_anchor_bottom">Bottom</string>
+    <string name="float_mini_y_offset">Vertical Offset</string>
+    <string name="battery_history_fullscreen">Fullscreen</string>
+    <string name="battery_cycle_count">Cycle Count</string>
+    <string name="battery_actual_capacity">Actual Capacity</string>
+    <string name="battery_remaining_charge">Remaining Charge</string>
+    <string name="battery_health_percent">Health</string>
+
+    <!-- Hardware Info Screen -->
+    <string name="hw_processor">Processor</string>
+    <string name="hw_vendor">Vendor</string>
+    <string name="hw_hardware">Hardware</string>
+    <string name="hw_architecture">Architecture</string>
+    <string name="hw_governor">Governor</string>
+    <string name="hw_core_count" tools:ignore="PluralsCandidate">%d Cores</string>
+    <string name="hw_cpu_config">CPU Config</string>
+    <string name="hw_cpu_analysis">CPU Analysis</string>
+    <string name="hw_graphics_api">Graphics API</string>
+    <string name="hw_renderer">Renderer</string>
+    <string name="hw_driver_version">Driver Version</string>
+    <string name="hw_vulkan_api_version">Vulkan API Version</string>
+    <string name="hw_chip">Chip</string>
+    <string name="hw_on_chip_memory">On-Chip Memory</string>
+    <string name="hw_shader_cores">Shader Cores</string>
+    <string name="hw_bus_width">Bus Width</string>
+    <string name="hw_display">Display</string>
+    <string name="hw_current_resolution">Current Resolution</string>
+    <string name="hw_screen_size">Screen Size</string>
+    <string name="hw_supported_resolutions">Supported Resolutions</string>
+    <string name="hw_supported_refresh_rates">Supported Refresh Rates</string>
+    <string name="hw_aspect_ratio">Aspect Ratio</string>
+    <string name="hw_android_density">Android Density (dpi)</string>
+    <string name="hw_wide_color_gamut">Wide Color Gamut</string>
+    <string name="hw_hdr_support">HDR Support</string>
+    <string name="hw_panel">Panel</string>
+    <string name="hw_memory">Memory</string>
+    <string name="hw_memory_size">Memory Size</string>
+    <string name="hw_total_format">%s Total</string>
+    <string name="hw_used_format">%s Used</string>
+    <string name="hw_free_format">%s Free</string>
+    <string name="hw_zram">ZRAM</string>
+    <string name="hw_swap">Swap</string>
+    <string name="hw_zram_compression_format">Actual %1$s · Ratio %2$s</string>
+    <string name="hw_storage">Storage</string>
+    <string name="hw_size">Size</string>
+    <string name="hw_type">Type</string>
+    <string name="hw_internal_storage">Internal Storage</string>
+    <string name="hw_file_system">File System</string>
+    <string name="hw_block_size">Block Size</string>
+    <string name="hw_yes">Yes</string>
+    <string name="hw_no">No</string>
+    <string name="hw_bit_64">64-bit</string>
+
+    <!-- CPU Analysis Screen -->
+    <string name="cpu_manufacturer">Manufacturer</string>
+    <string name="cpu_market_name">Market Name</string>
+    <string name="cpu_process_node">Process Node</string>
+    <string name="cpu_core_count">Cores</string>
+    <string name="cpu_frequency">Frequency</string>
+    <string name="cpu_supported_abis">Supported ABIs</string>
+    <string name="cpu_features_label">Features</string>
+    <string name="cpu_cluster_format">Cluster %d</string>
+    <string name="cpu_core_type">Type</string>
+    <string name="cpu_cluster_label">Cluster</string>
+    <string name="cpu_max_freq">Max Frequency</string>
+    <string name="cpu_min_freq">Min Frequency</string>
+    <string name="hw_partitions">Partitions</string>
+
+    <!-- Process Screen -->
+    <string name="process_search_hint" tools:ignore="PluralsCandidate">Search in %d processes…</string>
+    <string name="process_filter_all">All</string>
+    <string name="process_filter_app">App</string>
+    <string name="process_sort_cpu">CPU %</string>
+    <string name="process_sort_memory">Memory</string>
+    <string name="process_sort_name">Name</string>
+    <string name="process_sort_pid">PID</string>
+    <string name="process_empty">No processes found</string>
+    <string name="process_empty_search">No processes matching \"%s\"</string>
+
+    <!-- Process Detail Screen -->
+    <string name="process_not_found">Process not found</string>
+    <string name="process_kill">Kill</string>
+    <string name="process_info">Process Info</string>
+    <string name="process_resource_usage">Resource Usage</string>
+    <string name="process_system_details">System Details</string>
+    <string name="process_command_line">Command Line</string>
+    <string name="process_threads">Threads</string>
+    <string name="process_threads_count" tools:ignore="PluralsCandidate">%d threads</string>
+    <string name="process_no_threads">No threads</string>
+    <string name="process_unnamed_thread">&lt;unnamed&gt;</string>
+    <string name="thread_col_tid">TID</string>
+    <string name="thread_col_cpus">CPUS</string>
+    <string name="thread_col_name">NAME</string>
+    <string name="thread_col_cpu_percent">CPU%</string>
+    <!-- Process kill confirmation -->
+    <string name="process_kill_confirm_title">Kill process?</string>
+    <string name="process_kill_confirm_message">Force-stop \"%s\"? Unsaved data may be lost.</string>
+    <string name="process_kill_confirm_cancel">Cancel</string>
+    <!-- Process detail field labels -->
+    <string name="process_value_na">N/A</string>
+    <string name="process_field_pid">PID</string>
+    <string name="process_field_ppid">PPID</string>
+    <string name="process_field_user">User</string>
+    <string name="process_field_state">State</string>
+    <string name="process_field_cpu">CPU</string>
+    <string name="process_field_memory_rss">Memory (RSS)</string>
+    <string name="process_field_memory_swap">Memory (Swap)</string>
+    <string name="process_field_memory_shared">Memory (Shared)</string>
+    <string name="process_field_oom_adj">OOM Adj</string>
+    <string name="process_field_oom_score">OOM Score</string>
+    <string name="process_field_oom_score_adj">OOM Score Adj</string>
+    <string name="process_field_ctxt_switches">Context Switches</string>
+    <string name="process_field_cgroup">CGroup</string>
+    <string name="process_field_cpuset">CPUSet</string>
+    <string name="process_field_cpus_allowed">CPUs Allowed</string>
+    <!-- Process search content descriptions -->
+    <string name="process_search">Search</string>
+    <string name="process_clear_search">Clear search</string>
+
+    <!-- Hardware - GPU L2 Cache -->
+    <string name="hw_l2_cache">L2 Cache</string>
+    <!-- Hardware - Vulkan/OpenGL buttons -->
+    <string name="hw_vulkan_features">Vulkan Features</string>
+    <string name="hw_opengl_es_features">OpenGL ES Features</string>
+
+    <!-- OpenGL Info Screen -->
+    <string name="gl_info_title">OpenGL ES Info</string>
+    <string name="gl_version">Version</string>
+    <string name="gl_renderer">Renderer</string>
+    <string name="gl_vendor">Vendor</string>
+    <string name="gl_shading_lang_version">Shading Language Version</string>
+    <string name="gl_extensions_count">Extensions Count</string>
+    <string name="gl_egl_info">EGL Info</string>
+    <string name="gl_extensions_format">Extensions (%d)</string>
+    <string name="gl_egl_extensions_format">EGL Extensions (%d)</string>
+
+    <!-- Vulkan Info Screen -->
+    <string name="vk_gpu_identity">GPU Identity</string>
+    <string name="vk_name">Name</string>
+    <string name="vk_vendor">Vendor</string>
+    <string name="vk_device_id">Device ID</string>
+    <string name="vk_device_type">Device Type</string>
+    <string name="vk_instance_api">Instance API</string>
+    <string name="vk_device_api">Device API</string>
+    <string name="vk_driver_version">Driver Version</string>
+    <string name="vk_device_extensions">Device Extensions</string>
+    <string name="vk_instance_extensions">Instance Extensions</string>
+    <string name="vk_memory">Memory</string>
+    <string name="vk_device_local">Device Local (shared)</string>
+    <string name="vk_heap_format">Heap %d</string>
+    <string name="vk_device_local_suffix"> (Device Local)</string>
+    <string name="vk_limits">Limits</string>
+    <string name="vk_max_1d_image">Max 1D Image</string>
+    <string name="vk_max_2d_image">Max 2D Image</string>
+    <string name="vk_max_3d_image">Max 3D Image</string>
+    <string name="vk_max_cube_image">Max Cube Image</string>
+    <string name="vk_max_array_layers">Max Array Layers</string>
+    <string name="vk_uniform_buffer_range">Uniform Buffer Range</string>
+    <string name="vk_storage_buffer_range">Storage Buffer Range</string>
+    <string name="vk_max_anisotropy">Max Anisotropy</string>
+    <string name="vk_max_compute_invocations">Max Compute Invocations</string>
+    <string name="vk_max_memory_alloc">Max Memory Allocations</string>
+    <string name="vk_max_sampler_alloc">Max Sampler Allocations</string>
+    <string name="vk_core_features">Core Features</string>
+    <string name="vk_yes">Yes</string>
+    <string name="vk_no">No</string>
+    <string name="vk_queues">Queues</string>
+    <string name="vk_queue_flags" tools:ignore="PluralsCandidate">Queue %d Flags</string>
+    <string name="vk_queue_count" tools:ignore="PluralsCandidate">Queue %d Count</string>
+    <string name="vk_queue_timestamp_bits" tools:ignore="PluralsCandidate">Queue %d Timestamp Bits</string>
+    <string name="vk_device_extensions_format">Device Extensions (%d)</string>
+    <string name="vk_instance_extensions_format">Instance Extensions (%d)</string>
+
+    <!-- Vulkan feature names -->
+    <string name="vk_feat_robust_buffer">Robust Buffer Access</string>
+    <string name="vk_feat_sampler_anisotropy">Sampler Anisotropy</string>
+    <string name="vk_feat_geometry_shader">Geometry Shader</string>
+    <string name="vk_feat_tessellation_shader">Tessellation Shader</string>
+    <string name="vk_feat_multi_viewport">Multi Viewport</string>
+    <string name="vk_feat_dual_src_blend">Dual Source Blend</string>
+    <string name="vk_feat_depth_clamp">Depth Clamp</string>
+    <string name="vk_feat_wide_lines">Wide Lines</string>
+    <string name="vk_feat_large_points">Large Points</string>
+
+    <!-- Partition Screen -->
+    <string name="partition_search">Search partitions…</string>
+    <string name="partition_clear">Clear</string>
+    <string name="partition_count_format" tools:ignore="PluralsCandidate">%d partitions</string>
+    <string name="partition_device">Device</string>
+    <string name="partition_filesystem">File System</string>
+    <string name="partition_readonly">Read-only</string>
+    <string name="partition_readwrite">Read-write</string>
+    <string name="partition_used_format">%s used</string>
+    <string name="partition_free_format">%s free</string>
+    <string name="partition_access">Access</string>
+
+    <!-- Overview Screen -->
+    <string name="overview_cpu">CPU</string>
+    <string name="overview_load">Load</string>
+    <string name="overview_temp">Temp</string>
+    <string name="overview_avg_freq">Avg Freq</string>
+    <string name="overview_cores">Cores</string>
+    <string name="overview_memory">Memory</string>
+    <string name="overview_physical">Physical</string>
+    <string name="overview_available">Available</string>
+    <string name="overview_swap">Swap</string>
+    <string name="overview_zram_ratio">ZRam Ratio</string>
+    <string name="overview_gpu">GPU</string>
+    <string name="overview_frequency">Frequency</string>
+    <string name="overview_governor">Governor</string>
+    <string name="overview_system_info">System Info</string>
+    <string name="overview_power">Power</string>
+    <string name="overview_battery">Battery</string>
+    <string name="overview_android">Android</string>
+    <string name="overview_uptime">Uptime</string>
+
+    <!-- Float Monitor Permission Banner -->
+    <string name="float_overlay_permission_required">Overlay permission required</string>
+    <string name="float_overlay_permission_explain">Floating monitors need permission to draw over other apps before they can be enabled.</string>
+    <string name="float_grant_overlay">Grant</string>
+    <string name="refresh_rate_title">Display refresh rate</string>
+    <string name="refresh_rate_hz">%1$d Hz</string>
+    <string name="refresh_rate_auto">Auto</string>
+    <string name="refresh_rate_auto_desc">Follows the system. Lock a rate to compare frame pacing.</string>
+    <string name="refresh_rate_locked_desc">Locked at %1$d Hz</string>
+    <string name="refresh_rate_ltpo">LTPO adaptive refresh</string>
+    <string name="refresh_rate_ltpo_desc">Turn off to run at a constant rate and reproduce stutter</string>
+    <string name="refresh_rate_action_failed">Refresh rate change failed: %1$s</string>
+    <string name="perfetto_title">Perfetto system trace</string>
+    <string name="perfetto_desc">Records scheduling, CPU frequency, binder and frame timeline. Open the file at ui.perfetto.dev.</string>
+    <string name="perfetto_recording">Recording %1$s</string>
+    <string name="perfetto_saved">Saved to %1$s</string>
+    <string name="perfetto_start">Start</string>
+    <string name="perfetto_stop">Stop</string>
+    <string name="perfetto_failed">Perfetto trace failed: %1$s</string>
+    <string name="float_item_settings">Settings</string>
+    <string name="float_fps_decimal">FPS with one decimal</string>
+    <string name="float_fps_decimal_desc">Off shows whole numbers</string>
+</resources>

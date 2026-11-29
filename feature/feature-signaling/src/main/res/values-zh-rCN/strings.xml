@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Empty state -->
+    <string name="feature_signaling_empty_title">暂无消息</string>
+    <string name="feature_signaling_empty_hint">点按行可展开详情</string>
+
+    <!-- Row subtitle -->
+    <plurals name="feature_signaling_row_size_template">
+        <item quantity="other">%1$d 字节</item>
+    </plurals>
+    <string name="feature_signaling_row_pdu_placeholder">RRC PDU</string>
+
+    <!-- Detail fields -->
+    <string name="feature_signaling_field_channel">信道</string>
+    <string name="feature_signaling_field_direction">方向</string>
+    <string name="feature_signaling_field_rat">接入技术</string>
+    <string name="feature_signaling_field_log_code">日志码</string>
+    <string name="feature_signaling_field_pci">PCI</string>
+    <string name="feature_signaling_field_earfcn">EARFCN</string>
+    <string name="feature_signaling_field_arfcn">ARFCN</string>
+    <string name="feature_signaling_field_pdu_bytes">PDU 字节数</string>
+
+    <!-- Detail panels -->
+    <string name="feature_signaling_detail_sip_header">SIP 报文</string>
+    <string name="feature_signaling_detail_pdu_hex_header">PDU（十六进制）</string>
+    <string name="feature_signaling_detail_decoder_pending">ASN.1 解码器尚未接入 — 仅显示原始 PDU。</string>
+
+    <!-- 代码查看器字号工具栏（Aa−/Aa+ 按钮） -->
+    <string name="signaling_font_smaller">缩小字体</string>
+    <string name="signaling_font_larger">放大字体</string>
+
+    <!-- PCAP 录制 chip + 提示条 -->
+    <string name="signaling_record_chip_idle">录制</string>
+    <string name="signaling_record_chip_active">录制中</string>
+    <string name="signaling_record_started">PCAP 录制已开始</string>
+    <string name="signaling_record_saved">已保存 PCAP · %1$d 帧 · %2$s · %3$s</string>
+    <string name="signaling_record_copy_path">复制路径</string>
+    <string name="signaling_record_error">录制失败：%1$s</string>
+
+    <!-- Multi-select export action bar (long-press a row to enter) -->
+    <string name="signaling_selection_cancel">取消选择</string>
+    <string name="signaling_selection_count" tools:ignore="PluralsCandidate">已选 %1$d / %2$d</string>
+    <string name="signaling_selection_select_all">全选</string>
+    <string name="signaling_selection_export">导出</string>
+    <string name="signaling_selection_exporting">导出中…</string>
+    <string name="signaling_export_saved" tools:ignore="PluralsCandidate">已导出 %1$d 条 · %2$s · %3$s</string>
+    <string name="signaling_export_copy_path">复制路径</string>
+    <string name="signaling_export_error">导出失败：%1$s</string>
+
+    <!-- Manual clear button (trailing icon on the filter row) -->
+    <string name="signaling_clear_list">清空列表</string>
+    <string name="signaling_refresh_dci">刷新（重连 DCI）</string>
+
+    <!-- Search box (toggled by the 🔍 chip in the filter row) -->
+    <string name="signaling_search_toggle">展开搜索</string>
+    <string name="signaling_search_close">关闭搜索</string>
+    <string name="signaling_search_hint">搜索方法 / IE / 十六进制…</string>
+
+</resources>

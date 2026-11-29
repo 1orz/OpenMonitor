@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  OpenMonitor project-wide lint configuration.
+
+  Rationale notes:
+  - Disabled rules reflect intentional design.
+  - Severity bumps to "error" only on rules we want to enforce as gates.
+  - Drafted by lint preflight 2026-05-06; landed in PR-8.
+-->
+<lint>
+
+    <!-- ==================================================================== -->
+    <!-- INTENTIONAL DESIGN — DISABLE                                        -->
+    <!-- ==================================================================== -->
+
+    <!-- targetSdk bump cadence is owned by the release process, not lint. -->
+    <issue id="OldTargetApi" severity="ignore" />
+
+    <!-- compileSdk lag is also intentional (we pin to a tested AGP/SDK pair).
+         Re-enable as warning during the periodic compileSdk bump. -->
+    <issue id="GradleDependency" severity="ignore" />
+
+    <!-- AGP / Gradle version bumps are owned by the release process,
+         not lint. Lint flags 9.5.0 vs 9.5.1 the moment Gradle ships a
+         patch; we let the wrapper-bump PR handle the upgrade. -->
+    <issue id="AndroidGradlePluginVersion" severity="ignore" />
+
+    <!-- Many strings are wired via manifest/tiles/reflection beyond lint's view. -->
+    <issue id="UnusedResources" severity="ignore" />
+
+    <!-- Locale-specific dash typography is a stylistic choice, not a bug. -->
+    <issue id="TypographyDashes" severity="ignore" />
+
+    <!-- Phone-only ABIs are intentional; no Chrome OS target. -->
+    <issue id="ChromeOsAbiSupport" severity="ignore" />
+
+    <!-- mipmap-anydpi-v26 is the canonical adaptive-icon qualifier; merging it
+         into mipmap-anydpi breaks resource resolution. Real dead-branch
+         SDK_INT checks should still be removed at the source level. -->
+    <issue id="ObsoleteSdkInt" severity="ignore" />
+
+    <!-- Translations are manually synced across 4 locales; lint false-positives
+         on intentional same-text (brand names, version strings, etc.). -->
+    <issue id="MissingTranslation" severity="ignore" />
+    <issue id="ExtraTranslation" severity="ignore" />
+
+    <!-- Brand logos come from mixed OEM assets at varying aspect ratios. -->
+    <issue id="IconLocation" severity="ignore" />
+    <issue id="IconDipSize" severity="ignore" />
+    <issue id="IconDensities" severity="ignore" />
+    <issue id="IconDuplicatesConfig" severity="ignore" />
+    <issue id="IconMissingDensityFolder" severity="ignore" />
+    <issue id="IconLauncherShape" severity="ignore" />
+
+    <!-- Phone-only app, no Play Search integration. -->
+    <issue id="GoogleAppIndexingWarning" severity="ignore" />
+
+    <!-- Hilt-injected ViewModels and Workers; the Instantiatable detector misses
+         the @AssistedInject / @HiltWorker constructors. -->
+    <issue id="Instantiatable" severity="ignore" />
+
+    <!-- ==================================================================== -->
+    <!-- KEEP AS WARNING — fixable but contextual                            -->
+    <!-- ==================================================================== -->
+
+    <!-- Shizuku binder/HiddenApiBypass paths legitimately reach private APIs.
+         Suppress at call site with @SuppressLint, not project-wide. -->
+    <issue id="PrivateApi" severity="warning" />
+    <issue id="BlockedPrivateApi" severity="warning" />
+    <issue id="DiscouragedPrivateApi" severity="warning" />
+    <issue id="SoonBlockedPrivateApi" severity="warning" />
+    <issue id="RestrictedApi" severity="warning" />
+    <issue id="InlinedApi" severity="warning" />
+
+    <!-- MissingPermission keeps warning to surface real bugs, but key-attestation
+         and shizuku call sites are expected to suppress with @SuppressLint. -->
+    <issue id="MissingPermission" severity="warning" />
+
+    <!-- ==================================================================== -->
+    <!-- ENFORCE — error                                                      -->
+    <!-- ==================================================================== -->
+
+    <!-- NewApi must stay error: we ship to minSdk 29 phones. -->
+    <issue id="NewApi" severity="error" />
+
+    <!-- Compose state autoboxing — fix with mutableIntStateOf/Long/Float swap. -->
+    <issue id="AutoboxingStateCreation" severity="error" />
+
+    <!-- FrequentlyChangingValue inside composition: real perf issue, agent H
+         migrates to derivedStateOf/snapshotFlow. -->
+    <issue id="FrequentlyChangingValue" severity="error" />
+
+    <!-- Locale defaults — internal log/format paths must specify Locale.ROOT. -->
+    <issue id="DefaultLocale" severity="error" />
+
+    <!-- KTX swaps are mechanical; error keeps them out of the codebase. -->
+    <issue id="UseKtx" severity="error" />
+
+</lint>

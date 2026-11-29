@@ -1,0 +1,176 @@
+package com.cloudorz.openmonitor.core.data.events
+
+import com.cloudorz.openmonitor.core.common.logging.Log
+import com.cloudorz.openmonitor.core.data.ipc.CellularEventFrame
+import com.cloudorz.openmonitor.core.data.ipc.DaemonClient
+import com.cloudorz.openmonitor.core.model.events.CellularEvent
+import com.cloudorz.openmonitor.core.model.events.EventCategory
+import com.cloudorz.openmonitor.core.model.events.EventKind
+import com.cloudorz.openmonitor.core.model.events.EventOutcome
+import com.cloudorz.openmonitor.core.model.events.EventRat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import javax.inject.Inject
+import javax.inject.Singleton
+
+private const val TAG = "OM-DaemonEventsDS"
+
+/**
+ * Hard cap on the event ring buffer. Mirrors the signaling tab's
+ * eviction policy — keep ~1000 entries so the user can scroll back
+ * through several minutes of activity without unbounded memory growth.
+ */
+internal const val MAX_BUFFERED_EVENTS: Int = 1000
+
+/**
+ * Production [EventsDataSource] backed by the daemon's `cellular_event`
+ * push channel (`daemon-rust/src/events`).
+ *
+ * On [start] we issue `events_subscribe` (an RPC ack) and begin
+ * collecting `cellularEvents` from [DaemonClient]. Each pushed
+ * `CellularEvent` JSON is mapped via [mapEvent] and appended to a
+ * bounded ring buffer.
+ *
+ * Same caveat as `DaemonSignalingDataSource`: the surrounding
+ * `MonitorLauncher` is responsible for `DaemonClient.connect()`. If the
+ * daemon isn't reachable when [start] runs we log and bail; the UI
+ * shows an empty list until reconnect lands and the next subscribe
+ * succeeds.
+ */
+@Singleton
+class DaemonEventsDataSource @Inject constructor(
+    private val daemonClient: DaemonClient,
+) : EventsDataSource {
+
+    private val _events = MutableStateFlow<List<CellularEvent>>(emptyList())
+    override val events: StateFlow<List<CellularEvent>> = _events.asStateFlow()
+
+    private var scope: CoroutineScope? = null
+    private var collectJob: Job? = null
+
+    override fun start() {
+        if (collectJob?.isActive == true) return
+        val s = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        scope = s
+
+        collectJob = s.launch {
+            // Best-effort subscribe — if the daemon isn't connected yet we
+            // still attach to the flow so events arriving after a later
+            // reconnect are picked up.
+            runCatching {
+                daemonClient.sendRequest("events_subscribe")
+            }.onFailure { e ->
+                Log.w(TAG, "events_subscribe failed: ${e.message}")
+            }
+
+            daemonClient.cellularEvents.collect { frame ->
+                val ev = mapEvent(frame)
+                if (ev != null) appendBounded(ev)
+            }
+        }
+    }
+
+    override fun clear() {
+        _events.value = emptyList()
+    }
+
+    override fun stop() {
+        collectJob?.cancel()
+        collectJob = null
+        // Fire-and-forget unsubscribe. Same pattern as the signaling tab:
+        // if the socket is already torn down the daemon will prune the
+        // receiver on disconnect anyway.
+        scope?.launch {
+            runCatching {
+                daemonClient.sendRequest("events_unsubscribe")
+            }
+        }
+        scope?.cancel()
+        scope = null
+    }
+
+    private fun appendBounded(ev: CellularEvent) {
+        _events.update { current ->
+            if (current.size >= MAX_BUFFERED_EVENTS) {
+                current.drop(current.size - MAX_BUFFERED_EVENTS + 1) + ev
+            } else {
+                current + ev
+            }
+        }
+    }
+}
+
+/**
+ * Convert one canonical daemon `CellularEvent` JSON object into a
+ * [CellularEvent] model. Pure function — extracted for unit tests in
+ * `DaemonEventsMapperTest`. Returns null when a required field is
+ * missing or contains a value not recognised by the model enums; the
+ * daemon's `EventKind` set is wider than what an older app build may
+ * know about, in which case we fall back to [EventKind.OTHER_NAS] /
+ * [EventKind.OTHER_RRC] rather than dropping the row.
+ */
+internal fun mapEvent(frame: CellularEventFrame): CellularEvent? {
+    val obj = frame.event
+    val ts = obj["timestamp_ms"]?.jsonPrimitive?.longOrNull ?: return null
+    val rat = parseRat(obj["rat"]?.jsonPrimitive?.contentOrNull)
+    val category = parseCategory(obj["category"]?.jsonPrimitive?.contentOrNull) ?: return null
+    val outcome = parseOutcome(obj["outcome"]?.jsonPrimitive?.contentOrNull) ?: return null
+    val kindWire = obj["kind"]?.jsonPrimitive?.contentOrNull ?: return null
+    val kind = EventKind.fromWire(kindWire) ?: fallbackKind(category)
+    val summary = obj["summary"]?.jsonPrimitive?.contentOrNull ?: ""
+    val details = obj["details"]?.let { if (it is JsonObject) it else null }
+        ?: JsonObject(emptyMap())
+    // Provenance tag passed through verbatim. Older daemon builds omit
+    // the field entirely; in that case we leave the model field null
+    // and the row is treated as real (no "M" badge).
+    val source = obj["source"]?.jsonPrimitive?.contentOrNull
+    return CellularEvent(
+        timestampMs = ts,
+        rat = rat,
+        category = category,
+        outcome = outcome,
+        kind = kind,
+        summary = summary,
+        details = details,
+        source = source,
+    )
+}
+
+private fun parseRat(raw: String?): EventRat = when (raw) {
+    "lte" -> EventRat.LTE
+    "nr5g" -> EventRat.NR5G
+    else -> EventRat.UNKNOWN
+}
+
+private fun parseCategory(raw: String?): EventCategory? = when (raw) {
+    "nas" -> EventCategory.NAS
+    "rrc" -> EventCategory.RRC
+    "cell" -> EventCategory.CELL
+    "other" -> EventCategory.OTHER
+    else -> null
+}
+
+private fun parseOutcome(raw: String?): EventOutcome? = when (raw) {
+    "success" -> EventOutcome.SUCCESS
+    "failure" -> EventOutcome.FAILURE
+    "in_progress" -> EventOutcome.IN_PROGRESS
+    else -> null
+}
+
+private fun fallbackKind(category: EventCategory): EventKind = when (category) {
+    EventCategory.RRC -> EventKind.OTHER_RRC
+    else -> EventKind.OTHER_NAS
+}

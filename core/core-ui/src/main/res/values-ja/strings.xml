@@ -1,0 +1,478 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Power Screen -->
+    <string name="battery_info">バッテリー情報</string>
+    <string name="battery_health">バッテリー健康度</string>
+    <string name="temperature">温度</string>
+    <string name="duration">時間</string>
+
+    <!-- FPS Screen -->
+    <string name="recording">記録中</string>
+    <string name="no_recording_sessions">記録セッションなし</string>
+    <string name="avg_fps_format">平均 %.1f FPS</string>
+    <string name="delete">削除</string>
+    <plurals name="fps_selected_count">
+        <item quantity="other">%d 件選択中</item>
+    </plurals>
+    <string name="fps_select_all">全選択</string>
+    <string name="fps_cancel">キャンセル</string>
+    <string name="fps_confirm">OK</string>
+    <string name="fps_chart_series_options">系列オプション</string>
+    <string name="fps_rename">名前変更</string>
+    <string name="fps_session_name">セッション名</string>
+    <string name="fps_unknown_app">不明なアプリ</string>
+    <string name="fps_start_from_float">FPSフロートウィンドウをタップして記録開始</string>
+    <string name="fps_float_toggle_title">FPS フロートウィンドウ</string>
+    <string name="fps_float_toggle_desc">リアルタイムFPSカウンターオーバーレイを表示</string>
+    <string name="fps_delete_confirm_title">セッション削除</string>
+    <string name="fps_delete_confirm_msg">この記録セッションを削除しますか？</string>
+    <string name="fps_countdown">カウントダウン %d秒</string>
+    <string name="fps_recording_progress">経過 %1$s、残り %2$s</string>
+    <string name="fps_chart_frame_time">フレームタイム</string>
+    <string name="fps_chart_per_frame">フレーム毎の時間</string>
+    <string name="fps_chart_cpu_usage">CPU / GPU 使用率</string>
+    <string name="fps_chart_cpu_gpu_freq">CPU / GPU 周波数</string>
+    <string name="fps_chart_gpu_freq_usage">GPU 周波数 / 使用率</string>
+    <string name="fps_chart_memory">メモリ使用量</string>
+    <string name="fps_chart_power">電力 / バッテリー</string>
+    <string name="fps_chart_battery_current">バッテリー電流</string>
+    <string name="fps_chart_temperature">温度</string>
+    <string name="fps_chart_jank">ジャンク回数</string>
+    <string name="fps_chart_options_title">グラフオプション</string>
+    <!-- FPS Chart Section Labels -->
+    <string name="fps_section_fps_temp">FPS</string>
+    <string name="fps_section_frame_time">フレームタイム</string>
+    <string name="fps_section_cpu_gpu">CPU / GPU</string>
+    <string name="fps_section_cpu_gpu_freq">CPU / GPU 周波数</string>
+    <string name="fps_section_jank">ジャンク</string>
+    <string name="fps_section_power">電力</string>
+    <string name="fps_section_current">電流</string>
+    <string name="fps_section_temperature">温度</string>
+    <string name="fps_section_ddr_freq">DDR 周波数</string>
+    <string name="fps_section_gpu_freq_usage">GPU 周波数/使用率</string>
+    <string name="fps_section_cpu_cycles">CPU サイクル</string>
+    <string name="fps_section_memory">メモリ</string>
+    <string name="fps_section_thread_usage">スレッド使用率</string>
+    <string name="fps_thread_usage_entry_subtitle">スレッド別の CPU 使用率タイムライン</string>
+    <string name="fps_thread_usage_empty">スレッドデータが記録されていません</string>
+    <string name="fps_series_mem_usage">メモリ使用率</string>
+    <string name="fps_series_mem_used">使用量</string>
+    <!-- FPS Session Detail -->
+    <string name="fps_detail_platform">プラットフォーム</string>
+    <string name="fps_detail_model">モデル</string>
+    <string name="fps_detail_os">OS</string>
+    <string name="fps_detail_resolution">レンダリング解像度</string>
+    <string name="fps_detail_created">作成日時</string>
+    <string name="fps_stat_max">最大</string>
+    <string name="fps_stat_min">最小</string>
+    <string name="fps_stat_avg">平均</string>
+    <string name="fps_stat_variance">標準偏差</string>
+    <string name="fps_stat_smoothness">\u226545FPS</string>
+    <string name="fps_stat_low">5% Low</string>
+    <string name="fps_stat_source_battery">バッテリー</string>
+    <string name="fps_stat_power">電力</string>
+    <string name="fps_stat_average">平均値</string>
+    <string name="fps_stat_max_temp">最高温度</string>
+    <string name="fps_stat_smoothness_unit">スムーズ率</string>
+    <string name="fps_stat_total">合計</string>
+    <string name="fps_stat_one_percent_low">1% Low</string>
+    <string name="fps_stat_cv">変動率</string>
+    <string name="fps_stat_avg_temp">平均温度</string>
+    <string name="fps_stat_max_power">最大電力</string>
+    <string name="fps_score_title">総合スコア</string>
+    <string name="fps_score_beta_info">このスコアについて</string>
+    <string name="fps_score_beta_disclaimer">ベータ版につき参考値です</string>
+    <string name="fps_score_grade_s_desc">卓越</string>
+    <string name="fps_score_grade_a_desc">良好</string>
+    <string name="fps_score_grade_b_desc">普通</string>
+    <string name="fps_score_grade_c_desc">やや低い</string>
+    <string name="fps_score_grade_d_desc">不良</string>
+    <string name="fps_score_insufficient_data">サンプル不足</string>
+    <string name="fps_score_label_stability">安定性</string>
+    <string name="fps_score_label_low">低フレーム</string>
+    <string name="fps_score_label_thermal">温度管理</string>
+    <!-- FPS Series Labels -->
+    <string name="fps_series_power">電力</string>
+    <string name="fps_series_capacity">容量</string>
+    <string name="fps_series_current">電流</string>
+    <string name="fps_series_bat_temp">バッテリー</string>
+    <string name="fps_series_jank">ジャンク</string>
+    <string name="fps_series_big_jank">重度ジャンク</string>
+    <string name="fps_series_cpu_temp">CPU温度</string>
+    <string name="fps_series_gpu_temp">GPU温度</string>
+    <string name="fps_series_cpu_usage">CPU使用率</string>
+    <string name="fps_series_gpu_usage">GPU使用率</string>
+    <string name="fps_series_per_core_curves">コア別曲線</string>
+    <string name="fps_series_ddr_freq">DDR</string>
+    <string name="fps_chart_ddr_freq">DDR メモリ周波数</string>
+    <string name="fps_cpu_cycles_src_measured">実測(PMU)· クラスタ別の実効性能</string>
+    <string name="fps_cpu_cycles_src_effective">実効クロック(周波数滞在時間の積分 · ビジー加重)</string>
+    <string name="fps_cpu_cycles_src_estimated">推定(負荷 × 周波数)</string>
+    <string name="fps_series_cpu_cycles_total">合計</string>
+    <!-- FPS Export -->
+    <string name="fps_share">共有</string>
+    <string name="fps_share_as_image">画像を共有</string>
+    <string name="fps_share_as_csv">CSVを共有</string>
+    <string name="fps_share_failed">共有に失敗しました</string>
+    <string name="fps_save_as_image">画像を保存</string>
+    <string name="fps_save_as_csv">CSVを保存</string>
+    <string name="fps_saved_to_downloads">Downloads/%1$s に保存しました</string>
+    <string name="fps_save_failed">保存に失敗しました</string>
+    <string name="fps_chart_fullscreen">全画面</string>
+    <string name="fps_app_timeline">アプリタイムライン</string>
+    <string name="fps_chart_options">グラフオプション</string>
+    <string name="fps_series_options">系列オプション</string>
+    <string name="nav_back">戻る</string>
+
+    <!-- Float Monitor Screen -->
+    <string name="permission_required_toast">先にオーバーレイ権限またはアクセシビリティサービスを有効にしてください</string>
+
+    <!-- FloatMonitorType display names -->
+    <string name="monitor_load">負荷モニター</string>
+    <string name="monitor_process">プロセスモニター</string>
+    <string name="monitor_thread">スレッドモニター</string>
+    <string name="monitor_mini">ミニモニター</string>
+    <string name="monitor_fps">FPSレコーダー</string>
+    <string name="monitor_temperature">温度モニター</string>
+
+    <!-- FloatMonitorType descriptions -->
+    <string name="monitor_load_desc">CPU/GPU/RAM/バッテリー ダッシュボード</string>
+    <string name="monitor_process_desc">CPU使用率上位プロセス</string>
+    <string name="monitor_thread_desc">フォアグラウンドアプリのCPU負荷スレッド</string>
+    <string name="monitor_mini_desc">1行: CPU%%/GPU%%/温度/FPS/電流</string>
+    <string name="monitor_fps_desc">リアルタイムFPSカウンター</string>
+    <string name="monitor_temperature_desc">マルチセンサー温度表示</string>
+
+    <!-- FloatMonitorType info texts -->
+    <string name="monitor_load_info">CPU、GPU、メモリ、バッテリーのリアルタイム負荷ダッシュボード。2x2グリッドの4つのアークゲージで直感的にリソース状況を表示します。</string>
+    <string name="monitor_process_info">CPU使用率上位5プロセスを表示。プロセス名とCPU使用率で高負荷プロセスを素早く特定。</string>
+    <string name="monitor_thread_info">フォアグラウンドアプリのCPU使用率上位スレッドを表示。パフォーマンスボトルネックの詳細分析に。</string>
+    <string name="monitor_mini_info">超ミニマル1行モード。CPU%%/GPU%%/温度/FPS/リアルタイム電流を表示。画面占有最小。</string>
+    <string name="monitor_fps_info">リアルタイムFPSカウンター。現在のFPS値を大きく表示し、ジャンク回数を集計。ゲームやアニメーションのパフォーマンステストに最適。</string>
+    <string name="monitor_temperature_info">CPU、GPU、バッテリーなど複数温度センサーのリアルタイム値を表示。デバイスの発熱状況を監視。</string>
+
+    <!-- CPU Screen -->
+    <string name="cpu_monitor_title">CPU モニター</string>
+    <string name="refresh">更新</string>
+    <string name="online_cores_format">オンラインコア: %1$d/%2$d</string>
+    <string name="core_status">コア状態</string>
+    <string name="governor">ガバナー</string>
+    <string name="unknown">不明</string>
+    <string name="frequency_range">周波数範囲</string>
+    <string name="avg_load">平均負荷</string>
+    <string name="avg_frequency">平均周波数</string>
+    <string name="cpu_cache_info">キャッシュ情報</string>
+    <string name="l1d_cache">L1 データ</string>
+    <string name="l1i_cache">L1 命令</string>
+    <string name="l2_cache">L2</string>
+    <string name="l3_cache">L3</string>
+    <string name="arm_neon">ARM NEON</string>
+    <string name="supported">対応</string>
+    <string name="not_supported">非対応</string>
+    <string name="cpu_features">CPU 機能</string>
+    <string name="soc_hardware_id">ハードウェア</string>
+    <string name="soc_architecture">アーキテクチャ</string>
+    <string name="soc_abi">ABI</string>
+    <string name="soc_cpu_config">CPU 構成</string>
+    <string name="soc_memory">メモリタイプ</string>
+    <string name="soc_bandwidth">帯域幅</string>
+    <string name="soc_channels">チャンネル</string>
+
+    <!-- Battery Screen -->
+    <string name="battery_status">ステータス</string>
+    <string name="battery_charging">充電中</string>
+    <string name="battery_discharging">放電中</string>
+    <string name="battery_hour">時間</string>
+    <string name="battery_minute">分</string>
+    <string name="battery_current">電流</string>
+    <string name="battery_technology">技術</string>
+    <string name="battery_capacity_health">容量と健康度</string>
+    <string name="battery_design_capacity">設計容量</string>
+    <string name="battery_current_energy">現在のエネルギー</string>
+    <string name="battery_usage_history">使用履歴</string>
+    <string name="battery_total_energy">総消費電力</string>
+    <string name="battery_avg_temp">平均温度</string>
+    <string name="battery_voltage">電圧</string>
+    <string name="battery_charge_status">充電状態</string>
+    <string name="battery_not_charging">未充電</string>
+    <string name="battery_avg_power">平均消費電力</string>
+    <string name="battery_screen_on_time">使用時間</string>
+    <string name="battery_estimated_life">推定バッテリー寿命</string>
+    <string name="battery_usage_scenario">使用シナリオ</string>
+    <string name="battery_usage_avg_stat">平均: %1$.2fW, %2$.1f°C</string>
+    <string name="battery_usage_max_stat">最高: %1$.1f°C</string>
+    <string name="battery_duration_hm">%1$dh%2$dm</string>
+    <string name="battery_duration_ms">%1$dm%2$ds</string>
+    <string name="battery_duration_m">%1$dm</string>
+    <string name="battery_app_clone_label">%1$s (クローン)</string>
+    <string name="battery_calibration_title">電力キャリブレーション</string>
+    <string name="battery_calibration_current_value">現在値: %1$s</string>
+    <string name="battery_calibration_pending">最初の放電サンプルを待機中</string>
+    <string name="battery_calibration_description">sysfs の生電力値にこの符号付き整数を掛けてワット値を得ます。再検出を押すと次の放電サンプルで桁推定を再実行します。</string>
+    <string name="battery_calibration_preset_linux">1 (Linux µA、放電は負)</string>
+    <string name="battery_calibration_preset_oem_ma">-1000 (OEM mA、放電は正)</string>
+    <string name="battery_calibration_preset_oem_mv_ma">-1000000 (OEM mV×mA)</string>
+    <string name="battery_calibration_action_redetect">再検出</string>
+    <string name="battery_calibration_action_cancel">キャンセル</string>
+    <string name="battery_no_usage_data">使用データなし</string>
+    <string name="battery_no_usage_data_recording_off">使用データがありません。上の記録スイッチをオンにし、しばらく待つと統計が表示されます。</string>
+    <string name="battery_export_csv">CSVエクスポート</string>
+    <string name="battery_recording_enabled">バッテリー履歴を記録</string>
+    <string name="battery_recording_description">OpenMonitor が閉じていても充放電カーブをローカルに保存します。</string>
+    <string name="battery_recording_prompt_off">オンにすると履歴の保存が始まります。サンプルが溜まるとグラフとアプリ別の内訳が表示されます。</string>
+    <string name="battery_recording_prompt_waiting">記録中です。数分サンプリングするとグラフが埋まります。</string>
+    <string name="battery_clear_history">履歴をクリア</string>
+    <string name="battery_clear_history_description">ディスク上の充放電 CSV セグメントをすべて削除します。</string>
+    <string name="battery_clear_history_title">バッテリー履歴を消去しますか？</string>
+    <string name="battery_clear_history_confirm">記録済みの充電 / 放電セグメントをすべて削除します。スイッチがオンなら、すぐに新しい記録を開始します。</string>
+    <string name="battery_clear_history_action">クリア</string>
+    <string name="battery_stop_recording_title">記録を停止しますか？</string>
+    <string name="battery_stop_recording_confirm">daemon は CSV への追記を停止します。既存の履歴は保持されます。</string>
+    <string name="battery_stop_recording_action">停止</string>
+    <string name="battery_more_options">その他</string>
+    <string name="float_alpha_settings">フロート透明度</string>
+    <string name="float_alpha_settings_description">負荷／プロセス／スレッド／温度／コントロールパネルに適用</string>
+    <string name="float_alpha_normal">通常</string>
+    <string name="float_alpha_pinned">ピン固定時</string>
+    <string name="float_mini_position_title">ミニモニターの位置</string>
+    <string name="float_mini_position_desc">エッジとオフセットを選んで、ノッチやパンチホールを避けて配置できます。</string>
+    <string name="float_mini_anchor_top">上</string>
+    <string name="float_mini_anchor_bottom">下</string>
+    <string name="float_mini_y_offset">垂直オフセット</string>
+    <string name="battery_history_fullscreen">全画面表示</string>
+    <string name="battery_cycle_count">充放電回数</string>
+    <string name="battery_actual_capacity">実際容量</string>
+    <string name="battery_remaining_charge">残量</string>
+    <string name="battery_health_percent">バッテリー健康度</string>
+
+    <!-- ハードウェア情報画面 -->
+    <string name="hw_processor">プロセッサ</string>
+    <string name="hw_vendor">ベンダー</string>
+    <string name="hw_hardware">ハードウェア</string>
+    <string name="hw_architecture">アーキテクチャ</string>
+    <string name="hw_governor">ガバナー</string>
+    <string name="hw_core_count">%d コア</string>
+    <string name="hw_cpu_config">CPU 構成</string>
+    <string name="hw_cpu_analysis">CPU 分析</string>
+    <string name="hw_graphics_api">グラフィックス API</string>
+    <string name="hw_renderer">レンダラー</string>
+    <string name="hw_driver_version">ドライバーバージョン</string>
+    <string name="hw_vulkan_api_version">Vulkan API バージョン</string>
+    <string name="hw_chip">チップ</string>
+    <string name="hw_on_chip_memory">オンチップメモリ</string>
+    <string name="hw_shader_cores">シェーダーコア</string>
+    <string name="hw_bus_width">バス幅</string>
+    <string name="hw_display">ディスプレイ</string>
+    <string name="hw_current_resolution">現在の解像度</string>
+    <string name="hw_screen_size">画面サイズ</string>
+    <string name="hw_supported_resolutions">対応解像度</string>
+    <string name="hw_supported_refresh_rates">対応リフレッシュレート</string>
+    <string name="hw_aspect_ratio">アスペクト比</string>
+    <string name="hw_android_density">Android 密度 (dpi)</string>
+    <string name="hw_wide_color_gamut">広色域</string>
+    <string name="hw_hdr_support">HDR対応</string>
+    <string name="hw_panel">パネル</string>
+    <string name="hw_memory">メモリ</string>
+    <string name="hw_memory_size">メモリサイズ</string>
+    <string name="hw_total_format">%s 合計</string>
+    <string name="hw_used_format">%s 使用中</string>
+    <string name="hw_free_format">%s 空き</string>
+    <string name="hw_zram">ZRAM</string>
+    <string name="hw_swap">スワップ</string>
+    <string name="hw_zram_compression_format">実使用 %1$s · 圧縮率 %2$s</string>
+    <string name="hw_storage">ストレージ</string>
+    <string name="hw_size">サイズ</string>
+    <string name="hw_type">タイプ</string>
+    <string name="hw_internal_storage">内部ストレージ</string>
+    <string name="hw_file_system">ファイルシステム</string>
+    <string name="hw_block_size">ブロックサイズ</string>
+    <string name="hw_yes">はい</string>
+    <string name="hw_no">いいえ</string>
+    <string name="hw_bit_64">64-bit</string>
+
+    <!-- CPU分析画面 -->
+    <string name="cpu_manufacturer">メーカー</string>
+    <string name="cpu_market_name">製品名</string>
+    <string name="cpu_process_node">プロセスノード</string>
+    <string name="cpu_core_count">コア数</string>
+    <string name="cpu_frequency">周波数</string>
+    <string name="cpu_supported_abis">対応ABI</string>
+    <string name="cpu_features_label">機能</string>
+    <string name="cpu_cluster_format">クラスタ %d</string>
+    <string name="cpu_core_type">タイプ</string>
+    <string name="cpu_cluster_label">クラスタ</string>
+    <string name="cpu_max_freq">最大周波数</string>
+    <string name="cpu_min_freq">最小周波数</string>
+    <string name="hw_partitions">パーティション</string>
+
+    <!-- Process Screen -->
+    <string name="process_search_hint">%d 件のプロセスを検索…</string>
+    <string name="process_filter_all">すべて</string>
+    <string name="process_filter_app">アプリ</string>
+    <string name="process_sort_cpu">CPU %</string>
+    <string name="process_sort_memory">メモリ</string>
+    <string name="process_sort_name">名前</string>
+    <string name="process_sort_pid">PID</string>
+    <string name="process_empty">プロセスなし</string>
+    <string name="process_empty_search">\"%s\" に一致するプロセスなし</string>
+
+    <!-- Process Detail Screen -->
+    <string name="process_not_found">プロセスが見つかりません</string>
+    <string name="process_kill">終了</string>
+    <string name="process_info">プロセス情報</string>
+    <string name="process_resource_usage">リソース使用量</string>
+    <string name="process_system_details">システム詳細</string>
+    <string name="process_command_line">コマンドライン</string>
+    <string name="process_threads">スレッド</string>
+    <string name="process_threads_count">%d スレッド</string>
+    <string name="process_no_threads">スレッドなし</string>
+    <string name="process_unnamed_thread">&lt;無名&gt;</string>
+    <string name="thread_col_tid">TID</string>
+    <string name="thread_col_cpus">CPUS</string>
+    <string name="thread_col_name">名前</string>
+    <string name="thread_col_cpu_percent">CPU%</string>
+    <!-- プロセス終了の確認 -->
+    <string name="process_kill_confirm_title">プロセスを終了しますか？</string>
+    <string name="process_kill_confirm_message">\"%s\" を強制停止しますか？未保存のデータが失われる可能性があります。</string>
+    <string name="process_kill_confirm_cancel">キャンセル</string>
+    <!-- プロセス詳細フィールドラベル -->
+    <string name="process_value_na">なし</string>
+    <string name="process_field_pid">PID</string>
+    <string name="process_field_ppid">PPID</string>
+    <string name="process_field_user">ユーザー</string>
+    <string name="process_field_state">状態</string>
+    <string name="process_field_cpu">CPU</string>
+    <string name="process_field_memory_rss">メモリ (RSS)</string>
+    <string name="process_field_memory_swap">メモリ (スワップ)</string>
+    <string name="process_field_memory_shared">メモリ (共有)</string>
+    <string name="process_field_oom_adj">OOM Adj</string>
+    <string name="process_field_oom_score">OOM Score</string>
+    <string name="process_field_oom_score_adj">OOM Score Adj</string>
+    <string name="process_field_ctxt_switches">コンテキストスイッチ</string>
+    <string name="process_field_cgroup">CGroup</string>
+    <string name="process_field_cpuset">CPUSet</string>
+    <string name="process_field_cpus_allowed">許可された CPU</string>
+    <!-- プロセス検索のアクセシビリティ説明 -->
+    <string name="process_search">検索</string>
+    <string name="process_clear_search">検索をクリア</string>
+
+    <!-- ハードウェア - GPU L2キャッシュ -->
+    <string name="hw_l2_cache">L2 キャッシュ</string>
+    <!-- ハードウェア - Vulkan/OpenGLボタン -->
+    <string name="hw_vulkan_features">Vulkan 機能</string>
+    <string name="hw_opengl_es_features">OpenGL ES 機能</string>
+
+    <!-- OpenGL情報画面 -->
+    <string name="gl_info_title">OpenGL ES 情報</string>
+    <string name="gl_version">バージョン</string>
+    <string name="gl_renderer">レンダラー</string>
+    <string name="gl_vendor">ベンダー</string>
+    <string name="gl_shading_lang_version">シェーディング言語バージョン</string>
+    <string name="gl_extensions_count">拡張数</string>
+    <string name="gl_egl_info">EGL 情報</string>
+    <string name="gl_extensions_format">拡張 (%d)</string>
+    <string name="gl_egl_extensions_format">EGL 拡張 (%d)</string>
+
+    <!-- Vulkan情報画面 -->
+    <string name="vk_gpu_identity">GPU ID</string>
+    <string name="vk_name">名前</string>
+    <string name="vk_vendor">ベンダー</string>
+    <string name="vk_device_id">デバイス ID</string>
+    <string name="vk_device_type">デバイスタイプ</string>
+    <string name="vk_instance_api">インスタンス API</string>
+    <string name="vk_device_api">デバイス API</string>
+    <string name="vk_driver_version">ドライバーバージョン</string>
+    <string name="vk_device_extensions">デバイス拡張</string>
+    <string name="vk_instance_extensions">インスタンス拡張</string>
+    <string name="vk_memory">メモリ</string>
+    <string name="vk_device_local">デバイスローカル（共有）</string>
+    <string name="vk_heap_format">ヒープ %d</string>
+    <string name="vk_device_local_suffix"> (デバイスローカル)</string>
+    <string name="vk_limits">制限</string>
+    <string name="vk_max_1d_image">最大 1D イメージ</string>
+    <string name="vk_max_2d_image">最大 2D イメージ</string>
+    <string name="vk_max_3d_image">最大 3D イメージ</string>
+    <string name="vk_max_cube_image">最大キューブイメージ</string>
+    <string name="vk_max_array_layers">最大配列レイヤー</string>
+    <string name="vk_uniform_buffer_range">Uniformバッファ範囲</string>
+    <string name="vk_storage_buffer_range">ストレージバッファ範囲</string>
+    <string name="vk_max_anisotropy">最大異方性</string>
+    <string name="vk_max_compute_invocations">最大コンピュート呼び出し</string>
+    <string name="vk_max_memory_alloc">最大メモリ割り当て</string>
+    <string name="vk_max_sampler_alloc">最大サンプラー割り当て</string>
+    <string name="vk_core_features">コア機能</string>
+    <string name="vk_yes">はい</string>
+    <string name="vk_no">いいえ</string>
+    <string name="vk_queues">キュー</string>
+    <string name="vk_queue_flags">キュー %d フラグ</string>
+    <string name="vk_queue_count">キュー %d 数</string>
+    <string name="vk_queue_timestamp_bits">キュー %d タイムスタンプビット</string>
+    <string name="vk_device_extensions_format">デバイス拡張 (%d)</string>
+    <string name="vk_instance_extensions_format">インスタンス拡張 (%d)</string>
+
+    <!-- Vulkan機能名 -->
+    <string name="vk_feat_robust_buffer">堅牢バッファアクセス</string>
+    <string name="vk_feat_sampler_anisotropy">サンプラー異方性</string>
+    <string name="vk_feat_geometry_shader">ジオメトリシェーダー</string>
+    <string name="vk_feat_tessellation_shader">テッセレーションシェーダー</string>
+    <string name="vk_feat_multi_viewport">マルチビューポート</string>
+    <string name="vk_feat_dual_src_blend">デュアルソースブレンド</string>
+    <string name="vk_feat_depth_clamp">デプスクランプ</string>
+    <string name="vk_feat_wide_lines">ワイドライン</string>
+    <string name="vk_feat_large_points">ラージポイント</string>
+
+    <!-- パーティション画面 -->
+    <string name="partition_search">パーティションを検索…</string>
+    <string name="partition_clear">クリア</string>
+    <string name="partition_count_format">%d パーティション</string>
+    <string name="partition_device">デバイス</string>
+    <string name="partition_filesystem">ファイルシステム</string>
+    <string name="partition_readonly">読み取り専用</string>
+    <string name="partition_readwrite">読み書き</string>
+    <string name="partition_used_format">%s 使用中</string>
+    <string name="partition_free_format">%s 空き</string>
+    <string name="partition_access">アクセス</string>
+
+    <!-- Overview Screen -->
+    <string name="overview_cpu">CPU</string>
+    <string name="overview_load">負荷</string>
+    <string name="overview_temp">温度</string>
+    <string name="overview_avg_freq">平均周波数</string>
+    <string name="overview_cores">コア数</string>
+    <string name="overview_memory">メモリ</string>
+    <string name="overview_physical">物理メモリ</string>
+    <string name="overview_available">利用可能</string>
+    <string name="overview_swap">スワップ</string>
+    <string name="overview_zram_ratio">ZRam 圧縮率</string>
+    <string name="overview_gpu">GPU</string>
+    <string name="overview_frequency">周波数</string>
+    <string name="overview_governor">ガバナー</string>
+    <string name="overview_system_info">システム情報</string>
+    <string name="overview_power">電力</string>
+    <string name="overview_battery">バッテリー</string>
+    <string name="overview_android">Android</string>
+    <string name="overview_uptime">稼働時間</string>
+
+    <!-- Float Monitor Permission Banner -->
+    <string name="float_overlay_permission_required">オーバーレイ権限が必要</string>
+    <string name="float_overlay_permission_explain">フローティングモニターを有効にするには、他のアプリの上に表示する権限が必要です。</string>
+    <string name="float_grant_overlay">許可</string>
+    <string name="refresh_rate_title">画面のリフレッシュレート</string>
+    <string name="refresh_rate_hz">%1$d Hz</string>
+    <string name="refresh_rate_auto">自動</string>
+    <string name="refresh_rate_auto_desc">システムに従います。レートを固定してフレームの比較テストができます</string>
+    <string name="refresh_rate_locked_desc">%1$d Hz に固定中</string>
+    <string name="refresh_rate_ltpo">LTPO 可変リフレッシュレート</string>
+    <string name="refresh_rate_ltpo_desc">オフにすると一定のレートで動作し、カクつきを再現しやすくなります</string>
+    <string name="refresh_rate_action_failed">リフレッシュレートの変更に失敗しました: %1$s</string>
+    <string name="perfetto_title">Perfetto システムトレース</string>
+    <string name="perfetto_desc">スケジューリング、CPU 周波数、Binder、フレームタイムラインを記録します。ui.perfetto.dev で開けます</string>
+    <string name="perfetto_recording">記録中 %1$s</string>
+    <string name="perfetto_saved">%1$s に保存しました</string>
+    <string name="perfetto_start">開始</string>
+    <string name="perfetto_stop">停止</string>
+    <string name="perfetto_failed">Perfetto トレースに失敗しました: %1$s</string>
+    <string name="float_item_settings">設定</string>
+    <string name="float_fps_decimal">FPS を小数第 1 位まで表示</string>
+    <string name="float_fps_decimal_desc">オフにすると整数で表示します</string>
+</resources>

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Empty state -->
+    <string name="feature_events_empty_title">イベントはまだありません</string>
+    <string name="feature_events_empty_hint">モデムの状態遷移に応じてイベントが表示されます</string>
+
+    <!-- Row content -->
+    <string name="feature_events_row_unknown_kind">不明なイベント</string>
+
+    <!-- Outcome chip labels -->
+    <string name="feature_events_outcome_success">成功</string>
+    <string name="feature_events_outcome_failure">失敗</string>
+    <string name="feature_events_outcome_in_progress">進行中</string>
+
+    <!-- Detail sheet headers -->
+    <string name="feature_events_detail_header_meta">イベント</string>
+    <string name="feature_events_detail_header_details">詳細</string>
+    <string name="feature_events_detail_no_details">このイベントには構造化された詳細がありません。</string>
+
+    <!-- Detail field labels -->
+    <string name="feature_events_field_timestamp">時刻</string>
+    <string name="feature_events_field_rat">RAT</string>
+    <string name="feature_events_field_category">カテゴリ</string>
+    <string name="feature_events_field_outcome">結果</string>
+    <string name="feature_events_field_kind">種類</string>
+
+</resources>

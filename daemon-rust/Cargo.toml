@@ -1,0 +1,79 @@
+[package]
+name = "openmonitor-daemon"
+version = "0.2.0"
+edition = "2021"
+publish = false
+rust-version = "1.78"
+
+# Single binary: daemon that listens on an AF_UNIX socket. The libsu / Shizuku
+# / ADB launchers all exec this same binary — mode-specific behavior is
+# controlled by --mode.
+[[bin]]
+name = "openmonitor-daemon"
+path = "src/main.rs"
+
+# Library surface is kept so integration tests / fuzzers can drive the
+# protocol parsers without shelling out to the binary. Host tests (cargo test
+# on macOS/Linux x86_64) exercise the HMAC handshake + ipc framing.
+[lib]
+name = "openmonitor_daemon"
+path = "src/lib.rs"
+
+[dependencies]
+# POSIX: fork, setsid, signal.
+nix = { version = "0.31", features = ["fs", "process", "signal", "socket", "user"] }
+
+libc = "0.2"
+# `std` feature enables `set_boxed_logger`.
+log = { version = "0.4", features = ["std"] }
+
+# Wire protocol: JSON frames.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Daemon ↔ App handshake: HMAC-SHA256 challenge with constant-time compare.
+hmac = "0.13"
+sha2 = "0.11"
+subtle = "2"
+
+# Phase 3.2 Stage C: full ASN.1 UPER decode of LTE/NR RRC PDUs via Hampi.
+# `asn1-compiler` (build-dep) ingests `asn1/lte_36331.asn` + `asn1/nr_38331.asn`
+# in build.rs and emits Rust types into OUT_DIR; `asn1-codecs` provides the
+# runtime UPER codec, and `asn1_codecs_derive` provides the per-type derive
+# macros. The generated types derive `serde::Serialize`, which lets the
+# walker in `diag_rrc::asn1::ie_tree` recursively flatten any decoded message
+# into `Vec<DecodedIe>` without per-message hand coding.
+asn1-codecs = "0.7"
+asn1_codecs_derive = "0.7"
+# `serde` feature so the BitVec fields inside generated Hampi types
+# serialize cleanly — the walker in `diag_rrc::asn1::ie_tree` consumes
+# `serde_json::Value` and would silently lose BITSTRING contents without it.
+bitvec = { version = "1.0", features = ["serde"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_log-sys = "0.3"
+# v3 DIAG path: dlopen /vendor/lib64/libqmi_client_qmux.so to delegate QMUX
+# framing/handshake to vendor code. Android-only — host builds skip the
+# binding entirely (see src/diag/qmi_client.rs).
+libloading = "0.9"
+
+[build-dependencies]
+# Hampi ASN.1 compiler: runs at build time on the host, ingests our
+# `asn1/*.asn` grammars and emits Rust types + `UperCodec` derives into
+# OUT_DIR. Build-only — does NOT cross-compile into the arm64-android
+# daemon binary.
+asn1-compiler = "0.7"
+
+[dev-dependencies]
+tempfile = "3"
+hex = "0.4"
+
+[profile.release]
+opt-level = "z"          # size over speed for a steady-state daemon
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[profile.dev]
+opt-level = 1            # on-device dev remains tolerable

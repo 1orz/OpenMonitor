@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path
+        name="csv_export"
+        path="export" />
+    <external-cache-path
+        name="shared_export"
+        path="export" />
+</paths>

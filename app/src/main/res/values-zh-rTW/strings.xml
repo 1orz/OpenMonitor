@@ -1,0 +1,329 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 權限引導頁 -->
+
+    <string name="mode_root_title">ROOT 模式</string>
+    <string name="mode_root_tag">全部功能可用</string>
+
+    <string name="mode_shizuku_title">Shizuku 模式</string>
+    <string name="mode_shizuku_tag">FPS/進程等可用</string>
+
+    <string name="mode_basic_title">基礎模式</string>
+    <string name="mode_basic_tag">基本監控可用</string>
+
+    <!-- 權限引導頁 - 偵測結果 -->
+    <string name="guide_probing">正在偵測可用權限\u2026</string>
+    <string name="guide_select_mode">選擇權限模式</string>
+    <string name="guide_use_mode">使用 %1$s 模式</string>
+    <string name="guide_badge_recommended">推薦</string>
+    <string name="mode_root_detected">%1$s 已偵測到</string>
+    <string name="mode_root_su_detected">偵測到 su 二進位檔案</string>
+    <string name="mode_root_not_detected">未偵測到 Root 框架</string>
+    <string name="mode_shizuku_running">Shizuku 執行中</string>
+    <string name="mode_shizuku_auth_root">Root 授權</string>
+    <string name="mode_shizuku_auth_adb">ADB 模式</string>
+    <string name="mode_shizuku_pending">待授權</string>
+    <string name="mode_shizuku_installed_not_running">Shizuku 已安裝但未執行</string>
+    <string name="mode_shizuku_not_installed">Shizuku 未安裝</string>
+    <string name="mode_adb_subtitle">透過 ADB 手動啟動服務</string>
+    <string name="mode_basic_subtitle">無權限，僅基本監控。</string>
+    <string name="shizuku_wait_title">等待 Shizuku 授權</string>
+    <string name="shizuku_wait_desc">請在彈出的 Shizuku 授權對話框中點擊【允許】。\n\n若 Shizuku 未執行，請先啟動 Shizuku 後重試。</string>
+
+    <!-- Quick Settings Tile -->
+    <string name="tile_label">OpenMonitor</string>
+
+    <!-- 儲存資訊 -->
+    <string name="partitions">分區</string>
+
+    <!-- 網路監控 -->
+    <string name="network_connected">已連線</string>
+    <string name="network_disconnected">未連線</string>
+    <string name="realtime_speed">即時速率</string>
+    <string name="download">下載</string>
+    <string name="upload">上傳</string>
+    <string name="total_traffic">累計流量</string>
+    <string name="total_received">累計接收</string>
+    <string name="total_sent">累計傳送</string>
+    <string name="wifi_details">WiFi 詳情</string>
+    <string name="signal_strength">訊號強度</string>
+    <string name="network_signal_bars">訊號格數</string>
+    <string name="link_speed">連線速度</string>
+    <string name="frequency">頻率</string>
+    <string name="ip_address">IP 位址</string>
+    <string name="network_location_hint">查看 SSID 和 BSSID 需要位置權限</string>
+    <string name="network_wifi_perm_banner_title">WiFi 資訊已隱藏</string>
+    <string name="network_wifi_perm_banner_explain">授予位置權限後才能顯示 SSID 和 BSSID。</string>
+    <string name="network_wifi_perm_banner_grant">授權</string>
+    <string name="network_unknown">未知</string>
+
+    <!-- 權限設定頁 -->
+    <string name="perm_setup_title">授予必要權限</string>
+    <string name="perm_setup_subtitle">OpenMonitor 需要以下權限才能正常運作，所有權限均為必須。</string>
+    <string name="perm_overlay_title">懸浮窗權限</string>
+    <string name="perm_overlay_desc">在其他應用上方顯示即時監控視窗</string>
+    <string name="perm_usage_title">使用量統計權限</string>
+    <string name="perm_usage_desc">讀取電池用量和應用使用統計資料</string>
+    <string name="perm_battery_title">忽略電池最佳化</string>
+    <string name="perm_battery_desc">防止系統在背景終止監控服務</string>
+    <string name="perm_notification_title">通知權限</string>
+    <string name="perm_notification_desc">顯示前台服務通知以保持監控執行</string>
+    <string name="perm_install_title">安裝未知應用</string>
+    <string name="perm_install_desc">用於安裝應用內的更新包</string>
+    <string name="perm_location_title">位置權限（可選）</string>
+    <string name="perm_location_desc">在 Android 10+ 上讀取 WiFi SSID/BSSID 與蜂窩小區標識（PCI、MCC、MNC）所需。未授權時訊號監控會顯示空欄位。</string>
+    <string name="perm_cellular_title">蜂窩訊號存取</string>
+    <string name="perm_cellular_desc">用於在訊號監控中讀取 SIM、網路類型與基地台資訊（PCI/RSRP）。資料僅保留在本機。</string>
+    <string name="perm_optional_section">可選</string>
+
+    <!-- 一鍵授權橫幅 -->
+    <string name="perm_autograntbanner_title">一鍵授予權限</string>
+    <string name="perm_autograntbanner_desc">透過你已選擇的特權通道為你授予下方所有權限，免去逐項點選。</string>
+    <string name="perm_autograntbanner_running">授予中…</string>
+    <string name="perm_autograntbanner_done">已嘗試。若下方仍有紅色項，為 OEM 系統封鎖該開關，需手動設定。</string>
+    <string name="perm_autograntbanner_run">一鍵授權</string>
+    <string name="perm_autograntbanner_retry">重試</string>
+    <string name="perm_go_grant">去授權</string>
+    <string name="perm_start">開始使用</string>
+    <string name="perm_grant_all_hint">請先授予以上全部權限後繼續</string>
+
+    <!-- Daemon -->
+    <string name="app_name">OpenMonitor</string>
+    <string name="daemon_launching">正在部署監控服務…</string>
+    <string name="daemon_launch_failed">監控服務啟動失敗</string>
+    <string name="daemon_retry">重試</string>
+    <string name="daemon_fallback_basic">以基礎模式繼續</string>
+    <string name="daemon_label">守護程序</string>
+
+    <!-- 分階段進度與失敗提示（模式選擇器） -->
+    <string name="guide_checking_root">正在檢查 Root 權限…</string>
+    <string name="guide_checking_shizuku">正在連線 Shizuku…</string>
+    <string name="guide_root_unavailable_title">未取得 Root 權限</string>
+    <string name="guide_root_unavailable_body">5 秒內未收到 Root 回應。請開啟你的 Root 管理器（KernelSU / Magisk / APatch）並授權 OpenMonitor，然後重試。</string>
+    <string name="guide_shizuku_unavailable_title">Shizuku 未就緒</string>
+    <string name="guide_shizuku_unavailable_body">5 秒內 Shizuku binder 沒有回應。請確認 Shizuku Manager 正在執行並已授權，然後重試。</string>
+    <string name="guide_daemon_launch_timeout_body">監控背景程式 5 秒內未啟動完成。可重試或切換到基礎模式。</string>
+
+    <!-- 導覽標題 -->
+    <string name="nav_back">返回</string>
+    <string name="nav_fps_detail">幀率詳情</string>
+    <string name="nav_fps_thread_usage">執行緒使用率</string>
+    <string name="nav_process_detail">進程詳情</string>
+    <string name="nav_float_monitor">懸浮監視器</string>
+    <string name="nav_float_alpha_settings">懸浮視窗透明度</string>
+    <string name="nav_signal">蜂巢訊號</string>
+    <string name="nav_signaling">蜂巢訊令</string>
+    <string name="nav_events">蜂巢事件</string>
+    <string name="nav_key_attestation">金鑰認證</string>
+    <string name="nav_debug_log">偵錯日誌</string>
+    <string name="nav_hardware_info">硬體資訊</string>
+    <string name="nav_cpu_analysis">CPU 分析</string>
+
+    <!-- 功能列表 -->
+    <string name="feature_hardware_info">硬體資訊</string>
+    <string name="feature_battery">電池電量</string>
+    <string name="feature_fps_recording">幀率記錄</string>
+    <string name="feature_process_monitor">進程監控</string>
+    <string name="feature_float_monitor">懸浮監視器</string>
+    <string name="feature_network_monitor">網路狀態</string>
+    <string name="feature_signal_entry">蜂巢訊號</string>
+    <string name="feature_signaling_entry">蜂巢訊令</string>
+    <string name="feature_events_entry">蜂巢事件</string>
+    <string name="feature_key_attestation">金鑰認證</string>
+    <string name="feature_debug_log">偵錯日誌</string>
+
+    <!-- 設定 -->
+    <string name="settings_switch_mode">執行模式</string>
+    <string name="settings_daemon_running_format">running: %1$s · %2$s(%3$d)</string>
+    <string name="settings_detecting">偵測中…</string>
+    <string name="settings_running">執行中</string>
+    <string name="settings_not_running">未執行</string>
+    <string name="settings_not_detected">未偵測</string>
+    <string name="settings_daemon_launch_unknown">—</string>
+    <string name="settings_daemon_launch_root">ROOT</string>
+    <string name="settings_daemon_launch_shizuku">Shizuku</string>
+    <string name="settings_daemon_launch_adb">ADB</string>
+    <string name="settings_daemon_launcher_libsu">Root (libsu)</string>
+    <string name="settings_daemon_launcher_kernelsu">Root (KernelSU)</string>
+    <string name="settings_daemon_launcher_magisk">Root (Magisk)</string>
+    <string name="settings_daemon_launcher_sui">Shell (KernelSU sui)</string>
+    <string name="settings_daemon_version_mismatch">⚠ App: v%1$s@%2$s</string>
+    <string name="settings_daemon_details_title">Daemon 詳情</string>
+    <string name="settings_daemon_field_version">版本</string>
+    <string name="settings_daemon_field_commit">Commit</string>
+    <string name="settings_daemon_field_mode">啟動方式</string>
+    <string name="settings_daemon_field_identity">執行身分</string>
+    <string name="settings_daemon_field_pid">PID</string>
+    <string name="settings_daemon_field_uptime">執行時長</string>
+    <string name="settings_daemon_identity_root">root(UID 0)</string>
+    <string name="settings_daemon_identity_shell">shell(UID 2000)</string>
+    <string name="settings_daemon_close">關閉</string>
+    <string name="settings_group_software">軟體設定</string>
+    <string name="settings_group_software_update">軟體更新</string>
+    <string name="settings_group_about">關於</string>
+    <string name="settings_dual_cell">串聯雙電芯</string>
+    <string name="settings_cpu_calc_mode">CPU 佔用率計算方式</string>
+    <string name="settings_cpu_calc_normalized">平均</string>
+    <string name="settings_cpu_calc_top_style">Top 風格</string>
+    <string name="settings_cpu_calc_normalized_desc">系統 CPU 除以核數，範圍 0–100%。</string>
+    <string name="settings_cpu_calc_top_style_desc">按核累加，與 top 一致，8 核 SoC 可達 800%。</string>
+    <string name="settings_high_sampling_rate">提高資料取樣率</string>
+    <string name="settings_hide_from_recents">從最近任務中隱藏</string>
+    <string name="settings_hide_from_recents_summary">防止在最近任務中誤劃關閉應用程式</string>
+    <string name="settings_theme">主題</string>
+    <string name="settings_theme_summary">顏色、深色模式、頁面縮放</string>
+    <string name="settings_color_mode">顏色模式</string>
+    <string name="settings_theme_mode_system">跟隨系統</string>
+    <string name="settings_theme_mode_light">淺色</string>
+    <string name="settings_theme_mode_dark">深色</string>
+    <string name="settings_theme_mode_amoled">AMOLED</string>
+    <string name="settings_color_style">配色風格</string>
+    <string name="settings_color_spec">顏色規格</string>
+    <string name="settings_page_scale">頁面縮放</string>
+    <string name="settings_up_to_date">已是最新版本</string>
+    <string name="app_description">輕量、現代的 Android 系統監控工具。即時硬體狀態 · FPS 幀率錄製 · 進程管理 · 懸浮窗 · 桌面小組件，全面適配 Root / Shizuku / ADB。</string>
+    <string name="settings_version_current">已安裝：%s</string>
+    <string name="settings_version_latest">最新版本：%s</string>
+    <string name="settings_version_switch">切換到當前頻道最新版：%s</string>
+    <string name="settings_check_failed">檢查失敗</string>
+    <string name="settings_check_update">檢查更新</string>
+    <!-- Update dialog -->
+    <string name="update_dialog_title">更新至 %s</string>
+    <string name="update_dialog_no_changelog">暫無更新說明。</string>
+    <string name="update_dialog_download">下載</string>
+    <string name="update_dialog_cancel_download">取消</string>
+    <string name="update_dialog_install">安裝</string>
+    <string name="update_dialog_retry">重試</string>
+    <string name="update_dialog_close">關閉</string>
+    <string name="update_dialog_minimize">在背景下載</string>
+    <string name="update_dialog_ready_to_install">已下載完成（版本 %d），可以安裝</string>
+    <string name="update_dialog_failed_reason">下載失敗：%s</string>
+    <string name="settings_language">語言</string>
+    <string name="settings_language_system">跟隨系統</string>
+    <string name="settings_version_format">版本 %s</string>
+    <string name="settings_adb_setup">ADB 服務設定</string>
+    <string name="settings_adb_run_cmd">在電腦終端執行以下命令啟動服務：</string>
+    <string name="settings_copy_command">複製命令</string>
+    <string name="settings_check_connection">偵測連線</string>
+    <string name="settings_auto_detect_hint">啟動後將自動偵測連線</string>
+    <string name="settings_haptic_feedback">觸感回饋</string>
+
+    <!-- 模式名稱 -->
+    <string name="mode_root">Root 模式</string>
+    <string name="mode_adb">ADB 模式</string>
+    <string name="mode_shizuku">Shizuku 模式</string>
+    <string name="mode_basic">基礎模式</string>
+
+    <!-- 日誌頁 -->
+    <string name="log_pause">暫停</string>
+    <string name="log_resume">繼續</string>
+    <string name="log_paused_banner">已暫停 — 點擊繼續</string>
+    <string name="log_copy_all">複製全部</string>
+    <string name="log_clear">清除</string>
+    <string name="log_clear_all">清除全部日誌</string>
+    <string name="log_clear_all_message">刪除磁碟上所有日誌片段？這將清除即時與歷史所有歸檔，無法復原。</string>
+    <string name="log_clear_all_confirm">全部清除</string>
+    <string name="log_clear_current_message">清除目前檢視中的日誌？此操作無法復原。</string>
+    <string name="log_clear_current_confirm">清除</string>
+    <string name="log_realtime">即時</string>
+    <string name="log_source">來源:</string>
+    <string name="log_level">級別:</string>
+    <string name="log_empty">暫無日誌</string>
+
+    <!-- 啟動頁 -->
+    <string name="splash_select_mode">請選擇執行模式</string>
+    <string name="splash_mode_desc">Root模式可取得完整系統資訊，基礎模式僅能讀取部分資料</string>
+    <string name="splash_checking_root">正在檢查 Root 權限</string>
+    <string name="splash_grant_root">請在 Root 管理器中授予權限…</string>
+    <string name="splash_root_denied">未取得 Root 權限</string>
+    <string name="splash_root_denied_detail">未偵測到 Root 權限。請確認：\n\n1. 裝置已 Root\n2. Root 管理器（如 Magisk/KernelSU）已安裝\n3. 已在彈出的授權對話框中允許</string>
+    <string name="splash_retry">重試</string>
+    <string name="splash_use_basic">使用基礎模式</string>
+    <string name="splash_go_back">返回</string>
+
+    <!-- 啟動載入步驟 -->
+    <string name="startup_initializing">正在初始化…</string>
+    <string name="startup_checking_shizuku">正在檢查 Shizuku 服務…</string>
+    <string name="startup_deploying_daemon">正在部署監控服務…</string>
+    <string name="startup_connecting_daemon">正在連接監控服務…</string>
+    <string name="startup_almost_ready">即將就緒…</string>
+    <!-- 啟動階段失敗對話框（MainActivity 分步逾時） -->
+    <string name="startup_failure_title">啟動未完成</string>
+    <string name="startup_failure_shizuku">1.6 秒內未偵測到 Shizuku 回應。請確認 Shizuku Manager 正在執行並已授權本應用後重試。</string>
+    <string name="startup_failure_launch_timeout">特權 daemon 5 秒內未啟動。通常是 Root / Shizuku 授權中途被撤銷，或 ADB 指令尚未在電腦端執行。</string>
+    <string name="startup_failure_connect_timeout">Daemon 已啟動但 1.5 秒內本機 socket 未連線。可重試或更換執行模式。</string>
+    <string name="startup_failure_retry">重試</string>
+    <string name="startup_failure_pick_mode">更換模式</string>
+
+    <!-- 底部導覽 -->
+    <string name="nav_features">功能</string>
+    <string name="nav_overview">概覽</string>
+    <string name="nav_settings">設定</string>
+
+    <!-- 模式描述 -->
+    <string name="mode_root_description">Magisk / KernelSU，完整權限。</string>
+    <string name="mode_adb_description">ADB 啟動服務，FPS / 進程可用。</string>
+    <string name="mode_shizuku_description">Shizuku Shell 權限，推薦。</string>
+    <string name="mode_basic_description">無特權，FPS 不可用。</string>
+
+    <!-- 關於頁面 -->
+    <string name="about_title">關於 OpenMonitor</string>
+    <string name="about_version">Version</string>
+    <string name="about_commit">Commit</string>
+    <string name="about_author">Author</string>
+    <string name="about_copied">已複製</string>
+    <string name="about_source_code">Github 專案主頁</string>
+
+    <!-- 使用者協議 -->
+    <string name="agreement_scroll_hint">請閱讀至底部後繼續</string>
+    <string name="agreement_accept">同意並繼續</string>
+    <string name="agreement_accept_countdown">同意並繼續 (%1$ds)</string>
+    <string name="agreement_decline">拒絕並退出</string>
+
+    <!-- 引導步驟 -->
+    <string name="stepper_agreement">協議</string>
+    <string name="stepper_permissions">權限</string>
+    <string name="stepper_mode">模式</string>
+
+    <!-- 加入群組 -->
+    <string name="settings_group_community">社群</string>
+    <string name="join_telegram">Telegram 群組</string>
+    <string name="join_qq_group">QQ 群</string>
+    <string name="qq_group_number">群號: %1$s</string>
+    <string name="qq_group_copied">QQ 群號已複製</string>
+    <string name="qq_not_installed">未安裝 QQ</string>
+    <string name="join_qq_channel">QQ 頻道</string>
+    <string name="qq_channel_copied">QQ 頻道號已複製</string>
+    <string name="community_join_us">加入我們</string>
+    <string name="community_label_qq_group">QQ 群</string>
+    <string name="community_label_qq_channel">QQ 頻道</string>
+    <string name="community_label_telegram">Telegram</string>
+    <string name="community_toast_qq_group">已複製 QQ 群號，正在跳轉…</string>
+    <string name="community_toast_qq_channel">已複製 QQ 頻道號，正在跳轉…</string>
+    <string name="community_toast_telegram">已複製 Telegram，正在跳轉…</string>
+    <string name="settings_update_channel">更新通道</string>
+    <string name="settings_update_channel_stable">穩定版</string>
+    <string name="settings_update_channel_beta">Beta</string>
+    <string name="settings_update_channel_alpha">Alpha</string>
+
+    <!-- 下載加速通道 -->
+    <string name="settings_download_mirror">下載伺服器選擇</string>
+    <string name="settings_download_mirror_official">GitHub 官方</string>
+    <string name="settings_download_mirror_official_desc">api.github.com / github.com 直連。</string>
+    <string name="settings_download_mirror_ghfast_desc">免費 CDN 加速，建議大陸使用者啟用。</string>
+    <string name="settings_download_mirror_ghproxy_net_desc">Cloudflare 加速，可作為備用。</string>
+    <string name="settings_download_mirror_probing">測速中…</string>
+    <string name="settings_download_mirror_unreachable">連線失敗</string>
+
+    <!-- 開源授權 -->
+    <string name="settings_open_source_licenses">開源軟體授權</string>
+    <string name="licenses_summary">本應用使用了 %1$d 個開源軟體庫</string>
+
+    <!-- Stop service action -->
+    <string name="action_stop_service">停止服務</string>
+    <string name="action_stop_service_confirm_title">停止監控服務？</string>
+    <string name="action_stop_service_confirm_body">守護程序將被終止，懸浮視窗將關閉。重新開啟應用程式即可恢復監控。</string>
+    <string name="action_stop_service_confirm_ok">停止</string>
+    <string name="action_cancel">取消</string>
+
+</resources>

@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Empty state -->
+    <string name="feature_signaling_empty_title">No messages yet</string>
+    <string name="feature_signaling_empty_hint">Tap a row to expand</string>
+
+    <!-- Row subtitle: byte length plural -->
+    <plurals name="feature_signaling_row_size_template">
+        <item quantity="one">%1$d byte</item>
+        <item quantity="other">%1$d bytes</item>
+    </plurals>
+    <string name="feature_signaling_row_pdu_placeholder">RRC PDU</string>
+
+    <!-- Detail fields -->
+    <string name="feature_signaling_field_channel">Channel</string>
+    <string name="feature_signaling_field_direction">Direction</string>
+    <string name="feature_signaling_field_rat">RAT</string>
+    <string name="feature_signaling_field_log_code">Log code</string>
+    <string name="feature_signaling_field_pci">PCI</string>
+    <string name="feature_signaling_field_earfcn">EARFCN</string>
+    <string name="feature_signaling_field_arfcn">ARFCN</string>
+    <string name="feature_signaling_field_pdu_bytes">PDU bytes</string>
+
+    <!-- Detail panels -->
+    <string name="feature_signaling_detail_sip_header">SIP message</string>
+    <string name="feature_signaling_detail_pdu_hex_header">PDU (hex)</string>
+    <string name="feature_signaling_detail_decoder_pending">ASN.1 decoder not wired yet — showing raw PDU only.</string>
+
+    <!-- Code viewer font-size toolbar (Aa−/Aa+ buttons) -->
+    <string name="signaling_font_smaller">Decrease font size</string>
+    <string name="signaling_font_larger">Increase font size</string>
+
+    <!-- PCAP recording chip + snackbar -->
+    <string name="signaling_record_chip_idle">Record</string>
+    <string name="signaling_record_chip_active">Recording</string>
+    <string name="signaling_record_started">PCAP recording started</string>
+    <!--
+        Spec uses %1$d for the frame count, but English plural rules
+        ("1 frame" vs "N frames") would otherwise trip the lint
+        PluralsCandidate check. Suppressed because the same string id has
+        to be a single .format() target in Kotlin code (Snackbar shows
+        one line), and dispatching to a plurals resource for just one
+        word makes the call site noisier than the lint pay-off is worth.
+    -->
+    <string name="signaling_record_saved" tools:ignore="PluralsCandidate">PCAP saved · %1$d frames · %2$s · %3$s</string>
+    <string name="signaling_record_copy_path">Copy path</string>
+    <string name="signaling_record_error">Recording failed: %1$s</string>
+
+    <!-- Multi-select export action bar (long-press a row to enter) -->
+    <string name="signaling_selection_cancel">Cancel selection</string>
+    <string name="signaling_selection_count" tools:ignore="PluralsCandidate">Selected %1$d / %2$d</string>
+    <string name="signaling_selection_select_all">Select all</string>
+    <string name="signaling_selection_export">Export</string>
+    <string name="signaling_selection_exporting">Exporting…</string>
+    <string name="signaling_export_saved" tools:ignore="PluralsCandidate">Exported %1$d rows · %2$s · %3$s</string>
+    <string name="signaling_export_copy_path">Copy path</string>
+    <string name="signaling_export_error">Export failed: %1$s</string>
+
+    <!-- Manual clear button (trailing icon on the filter row) -->
+    <string name="signaling_clear_list">Clear list</string>
+    <!-- Manual refresh — re-init DCI when another DIAG consumer left modem dangling -->
+    <string name="signaling_refresh_dci">Refresh (re-init DCI)</string>
+
+    <!-- Search box (toggled by the 🔍 chip in the filter row) -->
+    <string name="signaling_search_toggle">Toggle search</string>
+    <string name="signaling_search_close">Close search</string>
+    <string name="signaling_search_hint">Search method / IE / hex…</string>
+
+</resources>

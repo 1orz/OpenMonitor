@@ -1,0 +1,1292 @@
+//! Listener + wire protocol — TCP-only.
+//!
+//! Daemon binds `127.0.0.1:9876`. The bind itself acts as a singleton guard:
+//! a second daemon attempting to start fails with EADDRINUSE. The listener is
+//! loopback-only; off-device debug clients reach it via `adb forward`.
+//!
+//! Wire format — length-prefixed JSON frames:
+//!
+//!   [u32 BE payload_len] [payload_len bytes UTF-8 JSON]
+//!
+//! Mutual auth — 4-message HMAC-SHA256 handshake before any data flows:
+//!
+//!   1. C → S    { "cmd": "hello",
+//!                 "proto_version": 6,
+//!                 "client_nonce": "<32B hex>" }
+//!   2. S → C    { "type": "server_hello",
+//!                 "proto_version": 6,
+//!                 "server_nonce": "<32B hex>",
+//!                 "server_proof": "<HMAC(K, b'S2C\\0' || cn || sn) hex>" }
+//!   3. C → S    { "cmd": "auth_response",
+//!                 "client_proof": "<HMAC(K, b'C2S\\0' || cn || sn) hex>" }
+//!   4. S → C    { "type": "auth_ok", ...daemon_info... }
+//!         or    { "type": "auth_fail", "reason": "..." } + close()
+//!
+//! After `auth_ok` the client may send the same command set as v5:
+//!
+//!   { "cmd": "ping" }
+//!   { "cmd": "subscribe",   "interval_ms": 500 }
+//!   { "cmd": "unsubscribe" }
+//!   { "cmd": "watchdog_start" / "watchdog_stop" / "watchdog_status" }
+//!   { "cmd": "set_topics",  "thermal_zones": bool?, "proc_top": bool?,
+//!                            "threads_pid": N? }
+//!   { "cmd": "proc_list" / "proc_detail" / "proc_threads" / "proc_kill" }
+//!   { "cmd": "set_battery_recording" / "get_battery_recording"
+//!     / "clear_battery_history" }
+//!   { "cmd": "refresh_rate_state" / "refresh_rate_lock" / "refresh_rate_unlock"
+//!     / "refresh_rate_set_ltpo" }
+//!   { "cmd": "perfetto_start" / "perfetto_stop" / "perfetto_status" / "perfetto_read" }
+//!   { "cmd": "exit" }
+//!
+//! Daemon replies are unchanged: `pong`, `snapshot`, `watchdog_status`,
+//! `response`, `error`.
+
+use std::io::{self, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use crate::auth::{compute_proof, verify_proof, AuthConfig, ROLE_C2S, ROLE_S2C};
+use crate::battery::BatteryController;
+use crate::diag::json as diag_json;
+use crate::diag::session::{DiagIndication, DiagSession};
+use crate::procops;
+use crate::snapshot::{SnapshotData, SnapshotStore, TopicStore};
+use crate::watchdog::Watchdog;
+use std::sync::{mpsc, Mutex, OnceLock};
+
+/// Per-process DIAG state. Lazy-initialised on the first `diag_status`
+/// or `diag_query` so daemons that never get a DIAG-capable App
+/// connection don't pay the QRTR socket cost.
+static DIAG_STATE: OnceLock<Mutex<Option<DiagSession>>> = OnceLock::new();
+
+fn diag_state() -> &'static Mutex<Option<DiagSession>> {
+    DIAG_STATE.get_or_init(|| Mutex::new(None))
+}
+
+/// Lazily initialise [`DIAG_STATE`] and run a closure with a borrow of
+/// the live session. Returns `Err` if the session could not be opened
+/// (no QRTR support, modem offline, sepolicy denial, …) — callers
+/// forward the message to the App via `send_response`.
+fn with_diag_session<F, R>(f: F) -> Result<R, String>
+where
+    F: FnOnce(&DiagSession) -> Result<R, String>,
+{
+    let mut guard = diag_state().lock().map_err(|e| format!("diag mutex poisoned: {e}"))?;
+    if guard.is_none() {
+        match DiagSession::open() {
+            Ok(s) => *guard = Some(s),
+            Err(e) => return Err(format!("diag init: {e}")),
+        }
+    }
+    let session = guard.as_ref().expect("diag_state must be Some after open");
+    f(session)
+}
+
+/// Mutable variant — needed by `subscribe_indications` which mutates
+/// the session's reader-thread / subs state.
+fn with_diag_session_mut<F, R>(f: F) -> Result<R, String>
+where
+    F: FnOnce(&mut DiagSession) -> Result<R, String>,
+{
+    let mut guard = diag_state().lock().map_err(|e| format!("diag mutex poisoned: {e}"))?;
+    if guard.is_none() {
+        match DiagSession::open() {
+            Ok(s) => *guard = Some(s),
+            Err(e) => return Err(format!("diag init: {e}")),
+        }
+    }
+    let session = guard.as_mut().expect("diag_state must be Some after open");
+    f(session)
+}
+
+fn handle_diag_query_dispatch(service: &str, message: &str) -> Result<serde_json::Value, String> {
+    with_diag_session(|s| match (service, message) {
+        ("nas", "signal_info") => s
+            .query_signal_info()
+            .map(|v| diag_json::signal_info_to_json(&v))
+            .map_err(|e| e.to_string()),
+        ("nas", "signal_strength") => s
+            .query_legacy_signal_strength()
+            .map(|v| diag_json::legacy_signal_to_json(&v))
+            .map_err(|e| e.to_string()),
+        ("dms", "ids") => s
+            .query_ids()
+            .map(|v| diag_json::ids_to_json(&v))
+            .map_err(|e| e.to_string()),
+        ("dms", "device_rev_id") => s
+            .query_device_rev_id()
+            .map(|v| diag_json::device_rev_to_json(&v))
+            .map_err(|e| e.to_string()),
+        ("dms", "software_version") => s
+            .query_software_version()
+            .map(|v| diag_json::software_version_to_json(&v))
+            .map_err(|e| e.to_string()),
+        ("dms", "operating_mode") => s
+            .query_operating_mode()
+            .map(|v| diag_json::operating_mode_to_json(&v))
+            .map_err(|e| e.to_string()),
+        ("dms", "band_capabilities") => s
+            .query_band_capabilities()
+            .map(|v| diag_json::band_capabilities_to_json(&v))
+            .map_err(|e| e.to_string()),
+        ("dms", "manufacturer") => s
+            .query_manufacturer()
+            .map(|v| diag_json::string_response_to_json(&v))
+            .map_err(|e| e.to_string()),
+        ("dms", "model") => s
+            .query_model()
+            .map(|v| diag_json::string_response_to_json(&v))
+            .map_err(|e| e.to_string()),
+        ("dms", "hardware_rev") => s
+            .query_hardware_rev()
+            .map(|v| diag_json::string_response_to_json(&v))
+            .map_err(|e| e.to_string()),
+        ("nas", "sys_info") => s
+            .query_sys_info()
+            .map(|v| diag_json::sys_info_to_json(&v))
+            .map_err(|e| e.to_string()),
+        ("nas", "cell_location") => s
+            .query_cell_location()
+            .map(|v| diag_json::cell_location_to_json(&v))
+            .map_err(|e| e.to_string()),
+        ("nas", "lte_cphy_ca") => s
+            .query_lte_cphy_ca()
+            .map(|v| diag_json::lte_cphy_ca_to_json(&v))
+            .map_err(|e| e.to_string()),
+        ("nas", "rf_band_info") => s
+            .query_rf_band_info()
+            .map(|v| diag_json::rf_band_info_to_json(&v))
+            .map_err(|e| e.to_string()),
+        ("nas", "home_network") => s
+            .query_home_network()
+            .map(|v| diag_json::home_network_to_json(&v))
+            .map_err(|e| e.to_string()),
+        ("nas", "operator_name") => s
+            .query_operator_name()
+            .map(|v| diag_json::operator_name_to_json(&v))
+            .map_err(|e| e.to_string()),
+        ("nas", "tx_rx_info_lte") => s
+            .query_tx_rx_info(8)
+            .map(|v| diag_json::tx_rx_info_to_json(&v))
+            .map_err(|e| e.to_string()),
+        ("nas", "tx_rx_info_nr5g") => s
+            .query_tx_rx_info(9)
+            .map(|v| diag_json::tx_rx_info_to_json(&v))
+            .map_err(|e| e.to_string()),
+        _ => Err(format!("unknown diag service/message: {service}/{message}")),
+    })
+}
+
+pub const PROTOCOL_VERSION: u32 = 6;
+
+/// TCP port the daemon binds (`127.0.0.1`). Singleton-guarded by EADDRINUSE.
+pub const TCP_PORT: u16 = 9876;
+
+/// Immutable per-process identity sent to clients in the `auth_ok` frame.
+#[derive(Debug, Clone)]
+pub struct DaemonInfo {
+    pub daemon_version: &'static str,
+    pub git_commit: &'static str,
+    pub runner: &'static str, // "root" | "shell"
+    pub launcher: &'static str, // see crate::launcher::classify
+    pub pid: u32,
+    pub start_time_ms: u64,
+}
+
+pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
+pub const MIN_SUBSCRIBE_INTERVAL_MS: u32 = 100;
+pub const DEFAULT_SUBSCRIBE_INTERVAL_MS: u32 = 500;
+
+/// How long handshake reads/writes may block before we declare the peer dead.
+/// Loopback should complete the 2-RTT exchange in milliseconds.
+const HANDSHAKE_TIMEOUT_MS: u64 = 3_000;
+
+/// Bind `127.0.0.1:9876` and accept connections until `exit_flag` flips.
+#[allow(clippy::too_many_arguments)]
+pub fn serve(
+    auth_cfg: AuthConfig,
+    store: SnapshotStore,
+    topics: TopicStore,
+    battery_ctrl: Option<Arc<BatteryController>>,
+    data_dir: Option<std::path::PathBuf>,
+    info: DaemonInfo,
+    watchdog: Watchdog,
+    exit_flag: Arc<AtomicBool>,
+) -> io::Result<()> {
+    if auth_cfg.is_sentinel() {
+        log::error!(
+            "ipc: handshake key is sentinel zero — daemon was built without \
+             OPENMONITOR_HANDSHAKE_KEY. Every connection will be rejected."
+        );
+    }
+
+    let addr = format!("127.0.0.1:{TCP_PORT}");
+    let listener = TcpListener::bind(&addr)?;
+    listener.set_nonblocking(true)?;
+    log::info!(
+        "ipc: listening on {addr} (auth: hmac {})",
+        if auth_cfg.is_sentinel() { "sentinel-deny-all" } else { "enforced" },
+    );
+
+    let next_conn_id = Arc::new(AtomicU64::new(1));
+
+    while !exit_flag.load(Ordering::Acquire) {
+        match listener.accept() {
+            Ok((stream, addr)) => {
+                let id = next_conn_id.fetch_add(1, Ordering::Relaxed);
+                log::info!("conn#{id}: accepted from {addr}");
+                let store = store.clone();
+                let topics = topics.clone();
+                let battery = battery_ctrl.clone();
+                let data_dir = data_dir.clone();
+                let exit = exit_flag.clone();
+                let info = info.clone();
+                let wd = watchdog.clone();
+                let cfg = auth_cfg;
+                thread::Builder::new()
+                    .name(format!("om-conn-{id}"))
+                    .spawn(move || handle_tcp(id, stream, cfg, store, topics, battery, data_dir, info, wd, exit))
+                    .ok();
+            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+            Err(e) => {
+                log::error!("tcp accept failed: {e}");
+                thread::sleep(Duration::from_millis(500));
+            }
+        }
+
+        thread::sleep(Duration::from_millis(200));
+    }
+
+    log::info!("ipc: exit flag set, stopping listener");
+    Ok(())
+}
+
+// ---- per-connection handler -----------------------------------------------
+
+#[allow(clippy::too_many_arguments)]
+fn handle_tcp(
+    id: u64,
+    mut stream: TcpStream,
+    auth_cfg: AuthConfig,
+    store: SnapshotStore,
+    topics: TopicStore,
+    battery_ctrl: Option<Arc<BatteryController>>,
+    data_dir: Option<std::path::PathBuf>,
+    info: DaemonInfo,
+    watchdog: Watchdog,
+    exit_flag: Arc<AtomicBool>,
+) {
+    // Bound the handshake — a peer that opens a TCP socket and never speaks
+    // would otherwise tie up a worker thread forever.
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(HANDSHAKE_TIMEOUT_MS)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(HANDSHAKE_TIMEOUT_MS)));
+
+    match perform_handshake(id, &mut stream, &auth_cfg) {
+        Ok(()) => {}
+        Err(reason) => {
+            log::warn!("conn#{id}: handshake rejected: {reason}");
+            let _ = write_json(
+                &mut stream,
+                &DaemonFrame::AuthFail { reason: reason.clone() },
+            );
+            return;
+        }
+    }
+
+    // Send daemon identity now that the peer has proved K.
+    let auth_ok = DaemonFrame::AuthOk {
+        version: PROTOCOL_VERSION,
+        daemon_version: info.daemon_version.to_string(),
+        git_commit: info.git_commit.to_string(),
+        runner: info.runner.to_string(),
+        launcher: info.launcher.to_string(),
+        pid: info.pid,
+        start_time_ms: info.start_time_ms,
+    };
+    if let Err(e) = write_json(&mut stream, &auth_ok) {
+        log::warn!("conn#{id}: write auth_ok failed: {e}");
+        return;
+    }
+
+    // Switch to a short read timeout so the main loop can poll exit_flag /
+    // pump scheduled snapshot pushes. Mirrors the v5 UDS code path.
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
+    let _ = stream.set_write_timeout(None);
+
+    handle_connection_inner(id, stream, store, topics, battery_ctrl, data_dir, info, watchdog, exit_flag);
+}
+
+/// Run the 4-message HMAC handshake, returning Ok(()) on success or a
+/// human-readable rejection reason which the caller forwards to the peer.
+fn perform_handshake(id: u64, stream: &mut TcpStream, cfg: &AuthConfig) -> Result<(), String> {
+    if cfg.is_sentinel() {
+        return Err("daemon built without OPENMONITOR_HANDSHAKE_KEY".into());
+    }
+
+    // 1. Client → Server: hello.
+    let payload = match read_frame(stream) {
+        Ok(Some(p)) => p,
+        Ok(None) => return Err("peer closed before hello".into()),
+        Err(e) => return Err(format!("read hello failed: {e}")),
+    };
+    let hello: HelloFrame = serde_json::from_slice(&payload)
+        .map_err(|e| format!("hello parse: {e}"))?;
+    if hello.cmd != "hello" {
+        return Err(format!("first frame cmd={:?}, expected hello", hello.cmd));
+    }
+    if hello.proto_version != PROTOCOL_VERSION {
+        return Err(format!(
+            "protocol version mismatch: peer={} daemon={PROTOCOL_VERSION}",
+            hello.proto_version
+        ));
+    }
+    let c_nonce = decode_hex_32(&hello.client_nonce)
+        .map_err(|e| format!("client_nonce: {e}"))?;
+
+    // 2. Server → Client: server_hello + server_proof.
+    let s_nonce = random_nonce();
+    let server_proof = compute_proof(ROLE_S2C, &c_nonce, &s_nonce, &cfg.handshake_key);
+    let server_hello = DaemonFrame::ServerHello {
+        proto_version: PROTOCOL_VERSION,
+        server_nonce: encode_hex(&s_nonce),
+        server_proof: encode_hex(&server_proof),
+    };
+    write_json(stream, &server_hello).map_err(|e| format!("write server_hello: {e}"))?;
+
+    // 3. Client → Server: auth_response.
+    let payload = match read_frame(stream) {
+        Ok(Some(p)) => p,
+        Ok(None) => return Err("peer closed after server_hello".into()),
+        Err(e) => return Err(format!("read auth_response failed: {e}")),
+    };
+    let resp: AuthResponseFrame = serde_json::from_slice(&payload)
+        .map_err(|e| format!("auth_response parse: {e}"))?;
+    if resp.cmd != "auth_response" {
+        return Err(format!(
+            "expected auth_response, got cmd={:?}",
+            resp.cmd
+        ));
+    }
+    let client_proof = decode_hex_32(&resp.client_proof)
+        .map_err(|e| format!("client_proof: {e}"))?;
+
+    if !verify_proof(&client_proof, ROLE_C2S, &c_nonce, &s_nonce, &cfg.handshake_key) {
+        return Err("client_proof invalid".into());
+    }
+
+    log::info!("conn#{id}: client_proof verified");
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_connection_inner<S: Read + Write>(
+    id: u64,
+    mut stream: S,
+    store: SnapshotStore,
+    topics: TopicStore,
+    battery_ctrl: Option<Arc<BatteryController>>,
+    data_dir: Option<std::path::PathBuf>,
+    info: DaemonInfo,
+    watchdog: Watchdog,
+    exit_flag: Arc<AtomicBool>,
+) {
+    let _ = info; // identity already sent in caller
+
+    let mut subscribe_interval: Option<u32> = None;
+    let mut diag_indication_rx: Option<mpsc::Receiver<DiagIndication>> = None;
+    let mut diag_log_rx: Option<mpsc::Receiver<crate::diag_log::DiagLogRecord>> = None;
+    let mut events_rx: Option<mpsc::Receiver<crate::events::CellularEvent>> = None;
+    let mut next_push = std::time::Instant::now();
+
+    loop {
+        if exit_flag.load(Ordering::Acquire) {
+            break;
+        }
+
+        match read_frame(&mut stream) {
+            Ok(Some(payload)) => {
+                let cmd: ClientCmd = match serde_json::from_slice(&payload) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        let _ = write_json(&mut stream, &DaemonFrame::Error {
+                            code: ErrorCode::BadRequest as i32,
+                            msg: format!("parse: {e}"),
+                        });
+                        continue;
+                    }
+                };
+
+                match cmd {
+                    ClientCmd::Ping => {
+                        let _ = write_json(&mut stream, &DaemonFrame::Pong);
+                    }
+                    ClientCmd::Subscribe { interval_ms } => {
+                        let iv = interval_ms
+                            .unwrap_or(DEFAULT_SUBSCRIBE_INTERVAL_MS)
+                            .max(MIN_SUBSCRIBE_INTERVAL_MS);
+                        subscribe_interval = Some(iv);
+                        next_push = std::time::Instant::now();
+                        log::info!("conn#{id}: subscribed interval={iv}ms");
+                    }
+                    ClientCmd::Unsubscribe => {
+                        subscribe_interval = None;
+                        log::info!("conn#{id}: unsubscribed");
+                    }
+                    ClientCmd::WatchdogStart => {
+                        let changed = watchdog.start();
+                        log::info!("conn#{id}: watchdog_start changed={changed}");
+                        let _ = write_json(&mut stream, &DaemonFrame::WatchdogStatus {
+                            running: watchdog.is_running(),
+                        });
+                    }
+                    ClientCmd::WatchdogStop => {
+                        let changed = watchdog.stop();
+                        log::info!("conn#{id}: watchdog_stop changed={changed}");
+                        let _ = write_json(&mut stream, &DaemonFrame::WatchdogStatus {
+                            running: watchdog.is_running(),
+                        });
+                    }
+                    ClientCmd::WatchdogStatus => {
+                        let _ = write_json(&mut stream, &DaemonFrame::WatchdogStatus {
+                            running: watchdog.is_running(),
+                        });
+                    }
+                    ClientCmd::Exit => {
+                        log::info!("conn#{id}: exit requested");
+                        let _ = write_json(&mut stream, &DaemonFrame::Pong);
+                        exit_flag.store(true, Ordering::Release);
+                        break;
+                    }
+                    ClientCmd::SetTopics { thermal_zones, proc_top, threads_pid } => {
+                        if let Some(v) = thermal_zones {
+                            let prev = topics.set_thermal_zones(v);
+                            if prev != v {
+                                log::info!("conn#{id}: topic thermal_zones {prev} → {v}");
+                            }
+                        }
+                        if let Some(v) = proc_top {
+                            let prev = topics.set_proc_top(v);
+                            if prev != v {
+                                log::info!("conn#{id}: topic proc_top {prev} → {v}");
+                            }
+                        }
+                        if let Some(v) = threads_pid {
+                            let prev = topics.set_threads_pid(v);
+                            if prev != v {
+                                log::info!("conn#{id}: topic threads_pid {prev} → {v}");
+                            }
+                        }
+                    }
+                    ClientCmd::ProcList { id: req_id, filter, sort, limit } => {
+                        let params = procops::ListParams {
+                            filter: filter.unwrap_or_else(|| "all".into()),
+                            sort: sort.unwrap_or_else(|| "cpu".into()),
+                            limit: limit.unwrap_or(200) as usize,
+                        };
+                        let result = procops::proc_list(&params);
+                        send_response(&mut stream, req_id.unwrap_or(0), Ok(result));
+                    }
+                    ClientCmd::ProcDetail { id: req_id, pid } => {
+                        let result = procops::proc_detail(pid)
+                            .ok_or_else(|| "pid not found".to_string());
+                        send_response(&mut stream, req_id, result);
+                    }
+                    ClientCmd::ProcThreads { id: req_id, pid } => {
+                        let result = procops::proc_threads(pid);
+                        send_response(&mut stream, req_id, Ok(result));
+                    }
+                    ClientCmd::ProcKill { id: req_id, pid } => {
+                        let result = procops::proc_kill(pid);
+                        send_response(&mut stream, req_id, result);
+                    }
+                    ClientCmd::SetBatteryRecording { enabled } => {
+                        match &battery_ctrl {
+                            Some(ctrl) => { ctrl.set_enabled(enabled); }
+                            None => log::warn!(
+                                "conn#{id}: set_battery_recording ignored — no data_dir"
+                            ),
+                        }
+                    }
+                    ClientCmd::GetBatteryRecording { id: req_id } => {
+                        let enabled = battery_ctrl.as_ref().map(|c| c.is_enabled()).unwrap_or(false);
+                        send_response::<_, serde_json::Value>(
+                            &mut stream,
+                            req_id,
+                            Ok(serde_json::json!({ "enabled": enabled })),
+                        );
+                    }
+                    ClientCmd::ClearBatteryHistory { id: req_id } => {
+                        let result = match &battery_ctrl {
+                            Some(ctrl) => ctrl.clear_history()
+                                .map(|removed| serde_json::json!({ "removed_files": removed }))
+                                .map_err(|e| format!("clear failed: {e}")),
+                            None => Err("no data_dir".to_string()),
+                        };
+                        send_response(&mut stream, req_id, result);
+                    }
+                    ClientCmd::ClearAllLogs { id: req_id } => {
+                        let removed = clear_all_log_segments();
+                        log::info!("conn#{id}: clear_all_logs removed={removed}");
+                        send_response::<_, serde_json::Value>(
+                            &mut stream,
+                            req_id,
+                            Ok(serde_json::json!({ "removed_files": removed })),
+                        );
+                    }
+                    ClientCmd::SetLogLevel { priority } => {
+                        let clamped = priority.min(4);
+                        crate::logtap::MIN_PRIORITY
+                            .store(clamped, std::sync::atomic::Ordering::Release);
+                        log::info!("conn#{id}: set_log_level priority={clamped}");
+                    }
+                    ClientCmd::DiagStatus { id: req_id } => {
+                        let result = with_diag_session(|s| {
+                            Ok(diag_json::session_status_to_json(&s.status()))
+                        });
+                        send_response(&mut stream, req_id, result);
+                    }
+                    ClientCmd::DiagQuery { id: req_id, service, message } => {
+                        let result = handle_diag_query_dispatch(&service, &message);
+                        send_response(&mut stream, req_id, result);
+                    }
+                    ClientCmd::DiagSubscribe { id: req_id } => {
+                        let result = with_diag_session_mut(|s| {
+                            s.subscribe_indications().map_err(|e| e.to_string())
+                        });
+                        match result {
+                            Ok(rx) => {
+                                diag_indication_rx = Some(rx);
+                                send_response(
+                                    &mut stream,
+                                    req_id,
+                                    Ok(serde_json::json!({"subscribed": true})),
+                                );
+                            }
+                            Err(e) => send_response::<_, serde_json::Value>(
+                                &mut stream,
+                                req_id,
+                                Err(e),
+                            ),
+                        }
+                    }
+                    ClientCmd::DiagUnsubscribe { id: req_id } => {
+                        diag_indication_rx = None;
+                        send_response(
+                            &mut stream,
+                            req_id,
+                            Ok(serde_json::json!({"subscribed": false})),
+                        );
+                    }
+                    ClientCmd::DiagRefresh { id: req_id } => {
+                        let result = with_diag_session_mut(|s| {
+                            s.refresh().map_err(|e| e.to_string())
+                        });
+                        match result {
+                            Ok(()) => {
+                                // Drop our local subscription receiver too —
+                                // the daemon-side senders just got cleared.
+                                diag_indication_rx = None;
+                                send_response(
+                                    &mut stream,
+                                    req_id,
+                                    Ok(serde_json::json!({"refreshed": true})),
+                                );
+                            }
+                            Err(e) => send_response::<_, serde_json::Value>(
+                                &mut stream,
+                                req_id,
+                                Err(e),
+                            ),
+                        }
+                    }
+                    ClientCmd::DiagLogStreamSubscribe { id: req_id, live } => {
+                        let bus = crate::diag_log_stream::global();
+                        diag_log_rx = Some(if live {
+                            bus.subscribe_live()
+                        } else {
+                            bus.subscribe()
+                        });
+                        log::info!(
+                            "conn#{id}: diag_log_stream subscribed (live={live})",
+                        );
+                        send_response(
+                            &mut stream,
+                            req_id,
+                            Ok(serde_json::json!({"subscribed": true, "live": live})),
+                        );
+                    }
+                    ClientCmd::DiagLogStreamUnsubscribe { id: req_id } => {
+                        diag_log_rx = None;
+                        send_response(
+                            &mut stream,
+                            req_id,
+                            Ok(serde_json::json!({"subscribed": false})),
+                        );
+                    }
+                    ClientCmd::DiagLogStreamReinit { id: req_id } => {
+                        crate::diag_dci::request_reinit();
+                        log::info!(
+                            "conn#{id}: diag_log_stream reinit requested — DCI session will re-handshake",
+                        );
+                        send_response(
+                            &mut stream,
+                            req_id,
+                            Ok(serde_json::json!({"reinit": true})),
+                        );
+                    }
+                    ClientCmd::PcapExportStart { id: req_id } => {
+                        let result = match data_dir.as_ref() {
+                            Some(dir) => {
+                                let path = crate::pcap_writer::default_path(dir);
+                                crate::pcap_writer::start(path)
+                                    .map(|p| serde_json::json!({"path": p.to_string_lossy()}))
+                                    .map_err(|e| e.to_string())
+                            }
+                            None => Err("no data_dir; pcap capture unavailable".to_string()),
+                        };
+                        send_response(&mut stream, req_id, result);
+                    }
+                    ClientCmd::PcapExportStop { id: req_id } => {
+                        let result = crate::pcap_writer::stop()
+                            .map(|s| serde_json::json!({
+                                "path": s.path.to_string_lossy(),
+                                "bytes": s.bytes,
+                                "records": s.records,
+                            }))
+                            .map_err(|e| e.to_string());
+                        send_response(&mut stream, req_id, result);
+                    }
+                    ClientCmd::PcapExportRead { id: req_id, path, offset, len } => {
+                        let result = read_capture_for_export(data_dir.as_deref(), &path, offset, len);
+                        send_response(&mut stream, req_id, result);
+                    }
+                    ClientCmd::RefreshRateState { id: req_id } => {
+                        send_response(&mut stream, req_id, crate::refresh::state());
+                    }
+                    ClientCmd::RefreshRateLock { id: req_id, hz } => {
+                        send_response(&mut stream, req_id, crate::refresh::lock(hz));
+                    }
+                    ClientCmd::RefreshRateUnlock { id: req_id } => {
+                        send_response(&mut stream, req_id, crate::refresh::unlock());
+                    }
+                    ClientCmd::RefreshRateSetLtpo { id: req_id, enabled } => {
+                        send_response(&mut stream, req_id, crate::refresh::set_ltpo(enabled));
+                    }
+                    ClientCmd::PerfettoStart { id: req_id } => {
+                        send_response(&mut stream, req_id, crate::perfetto::start());
+                    }
+                    ClientCmd::PerfettoStop { id: req_id } => {
+                        send_response(&mut stream, req_id, crate::perfetto::stop());
+                    }
+                    ClientCmd::PerfettoStatus { id: req_id } => {
+                        send_response(&mut stream, req_id, Ok::<_, String>(crate::perfetto::status()));
+                    }
+                    ClientCmd::PerfettoRead { id: req_id, path, offset, len } => {
+                        send_response(&mut stream, req_id, read_trace_for_export(&path, offset, len));
+                    }
+                    ClientCmd::EventsSubscribe { id: req_id } => {
+                        events_rx = Some(crate::events::global().subscribe());
+                        log::info!("conn#{id}: events subscribed");
+                        send_response(
+                            &mut stream,
+                            req_id,
+                            Ok(serde_json::json!({"subscribed": true})),
+                        );
+                    }
+                    ClientCmd::EventsUnsubscribe { id: req_id } => {
+                        events_rx = None;
+                        send_response(
+                            &mut stream,
+                            req_id,
+                            Ok(serde_json::json!({"subscribed": false})),
+                        );
+                    }
+                }
+            }
+            Ok(None) => {
+                log::info!("conn#{id}: peer closed");
+                break;
+            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::TimedOut => {
+                // no frame ready — fall through to push
+            }
+            Err(e) => {
+                log::warn!("conn#{id}: read error: {e}");
+                break;
+            }
+        }
+
+        if let Some(iv_ms) = subscribe_interval {
+            let now = std::time::Instant::now();
+            if now >= next_push {
+                let snap = store.read();
+                if let Err(e) = write_json(&mut stream, &SnapshotFrame::from(&snap)) {
+                    log::warn!("conn#{id}: push failed: {e}");
+                    break;
+                }
+                next_push = now + Duration::from_millis(iv_ms as u64);
+            }
+        }
+
+        // Drain any pending DIAG indications and push them as separate
+        // frames. Each indication is bounded payload (≲1 KB) so we
+        // can flush them all in one tick without starving anything else.
+        if let Some(ref rx) = diag_indication_rx {
+            let mut should_drop = false;
+            loop {
+                match rx.try_recv() {
+                    Ok(ind) => {
+                        let frame = DaemonFrame::DiagIndication {
+                            source: ind.source.to_string(),
+                            ts_us: ind.ts_us,
+                            payload: ind.payload,
+                        };
+                        if write_json(&mut stream, &frame).is_err() {
+                            log::warn!("conn#{id}: diag indication push failed");
+                            should_drop = true;
+                            break;
+                        }
+                    }
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        should_drop = true;
+                        break;
+                    }
+                }
+            }
+            if should_drop {
+                diag_indication_rx = None;
+            }
+        }
+
+        // Drain pending DiagLogRecord pushes (signaling tab). Same fan-out
+        // pattern as DiagIndication: per-connection mpsc; we walk it once
+        // per tick. Records are small (decoded variant + raw payload), so
+        // a flush-all-at-once is fine.
+        if let Some(ref rx) = diag_log_rx {
+            let mut should_drop = false;
+            loop {
+                match rx.try_recv() {
+                    Ok(record) => {
+                        let frame = DaemonFrame::DiagLogRecord { record };
+                        if write_json(&mut stream, &frame).is_err() {
+                            log::warn!("conn#{id}: diag_log_record push failed");
+                            should_drop = true;
+                            break;
+                        }
+                    }
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        should_drop = true;
+                        break;
+                    }
+                }
+            }
+            if should_drop {
+                diag_log_rx = None;
+            }
+        }
+
+        // Drain pending CellularEvent pushes (events tab). Same pattern
+        // as DiagLogRecord — bounded payload, per-connection mpsc, flush
+        // all queued events per tick.
+        if let Some(ref rx) = events_rx {
+            let mut should_drop = false;
+            loop {
+                match rx.try_recv() {
+                    Ok(event) => {
+                        let frame = DaemonFrame::CellularEvent { event };
+                        if write_json(&mut stream, &frame).is_err() {
+                            log::warn!("conn#{id}: cellular_event push failed");
+                            should_drop = true;
+                            break;
+                        }
+                    }
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        should_drop = true;
+                        break;
+                    }
+                }
+            }
+            if should_drop {
+                events_rx = None;
+            }
+        }
+    }
+
+    log::info!("conn#{id}: done");
+}
+
+/// Wipe every `*.log` entry under both candidate logtap dirs.
+///
+/// The app drives the "Clear all logs" UI button, but it can only unlink
+/// inside its own filesDir. Files left under `/data/local/tmp/openmonitor`
+/// from a previous shell-mode run carry the `shell_data_file` SELinux type
+/// and `untrusted_app` is denied unlink against them. This handler runs in
+/// the daemon (root in libsu mode, shell uid in adb mode); both contexts
+/// can finish the cleanup that the app started.
+fn clear_all_log_segments() -> u32 {
+    let candidates = [
+        std::path::PathBuf::from("/data/data/com.cloudorz.openmonitor/files/logs"),
+        std::path::PathBuf::from("/data/local/tmp/openmonitor/logs"),
+    ];
+    let mut removed = 0u32;
+    for dir in candidates {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) == Some("log") {
+                if std::fs::remove_file(&path).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+    }
+    removed
+}
+
+/// Per-chunk read cap (256 KiB raw). Hex-encoding doubles this to 512 KiB,
+/// which leaves comfortable headroom under the 1 MiB [`MAX_FRAME_BYTES`]
+/// frame limit for the JSON envelope. The App requests successive chunks.
+const MAX_EXPORT_CHUNK_BYTES: u32 = 256 * 1024;
+
+/// Read one chunk of a finished `.pcap` for [`ClientCmd::PcapExportRead`].
+///
+/// Security: only files directly under `<data_dir>/captures/` with a
+/// `.pcap` extension are readable. Without this an App (talking to a
+/// root-launched daemon) could read any file on the device. We compare
+/// canonicalized paths so `..` traversal can't escape the captures dir.
+///
+/// Returns the slice `[offset, offset+len)` (clamped to EOF) plus the total
+/// file `size` so the caller knows when to stop.
+fn read_capture_for_export(
+    data_dir: Option<&std::path::Path>,
+    path: &str,
+    offset: u64,
+    len: u32,
+) -> Result<serde_json::Value, String> {
+    let data_dir = data_dir.ok_or_else(|| "no data_dir; pcap read unavailable".to_string())?;
+    let captures_dir = data_dir.join("captures");
+    let canon_captures = std::fs::canonicalize(&captures_dir)
+        .map_err(|e| format!("captures dir unavailable: {e}"))?;
+
+    let requested = std::path::Path::new(path);
+    if requested.extension().and_then(|s| s.to_str()) != Some("pcap") {
+        return Err("refused: not a .pcap file".to_string());
+    }
+    let canon_req = std::fs::canonicalize(requested)
+        .map_err(|e| format!("capture not found: {e}"))?;
+    if !canon_req.starts_with(&canon_captures) {
+        return Err("refused: path outside captures dir".to_string());
+    }
+    read_export_chunk(&canon_req, offset, len)
+}
+
+/// Read one chunk of a finished Perfetto trace for [`ClientCmd::PerfettoRead`].
+/// Same arbitrary-file-read guard as [`read_capture_for_export`]: only
+/// `openmonitor-*.perfetto-trace` directly under the perfetto trace dir.
+fn read_trace_for_export(path: &str, offset: u64, len: u32) -> Result<serde_json::Value, String> {
+    let canon = std::fs::canonicalize(path).map_err(|e| format!("trace not found: {e}"))?;
+    if !crate::perfetto::is_our_trace(&canon) {
+        return Err("refused: not an OpenMonitor perfetto trace".to_string());
+    }
+    read_export_chunk(&canon, offset, len)
+}
+
+/// Slice `[offset, offset+len)` of an already-validated file, hex-encoded.
+fn read_export_chunk(canon_req: &std::path::Path, offset: u64, len: u32) -> Result<serde_json::Value, String> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let total = std::fs::metadata(canon_req)
+        .map_err(|e| format!("stat failed: {e}"))?
+        .len();
+
+    let want = len.min(MAX_EXPORT_CHUNK_BYTES) as usize;
+    let mut file = std::fs::File::open(canon_req).map_err(|e| format!("open failed: {e}"))?;
+    let mut buf = vec![0u8; want];
+    let read = if offset >= total {
+        0
+    } else {
+        file.seek(SeekFrom::Start(offset)).map_err(|e| format!("seek failed: {e}"))?;
+        let mut filled = 0usize;
+        // read_exact can short-read at EOF; loop until buffer full or EOF.
+        while filled < want {
+            match file.read(&mut buf[filled..]) {
+                Ok(0) => break,
+                Ok(n) => filled += n,
+                Err(e) => return Err(format!("read failed: {e}")),
+            }
+        }
+        filled
+    };
+
+    Ok(serde_json::json!({
+        "path": canon_req.to_string_lossy(),
+        "size": total,
+        "offset": offset,
+        "data_hex": encode_hex_lower(&buf[..read]),
+    }))
+}
+
+/// Continuous lowercase hex (no separators) for byte transport over IPC.
+/// `hex` is only a dev-dependency, and the existing `hex()` helper inserts
+/// spaces — neither fits a compact file dump, so we encode inline.
+fn encode_hex_lower(bytes: &[u8]) -> String {
+    const LUT: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(LUT[(b >> 4) as usize] as char);
+        out.push(LUT[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+// ---- nonce / hex helpers ---------------------------------------------------
+
+fn random_nonce() -> [u8; 32] {
+    // /dev/urandom is the canonical CSPRNG on Android and Linux. We avoid an
+    // extra crypto-rng dep — the daemon already runs as a long-lived process
+    // so a single open() per connection is fine.
+    let mut buf = [0u8; 32];
+    match std::fs::File::open("/dev/urandom").and_then(|mut f| std::io::Read::read_exact(&mut f, &mut buf)) {
+        Ok(()) => buf,
+        Err(e) => {
+            // Fall back to a time-mixed value rather than crashing the daemon.
+            // The handshake will still bind to a fresh nonce, just with weaker
+            // entropy — and we log loud so this gets noticed.
+            log::error!("urandom read failed: {e}; using time-fallback nonce");
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let bytes = now.to_le_bytes();
+            for (i, slot) in buf.iter_mut().enumerate() {
+                *slot = bytes[i % bytes.len()].wrapping_add(i as u8);
+            }
+            buf
+        }
+    }
+}
+
+fn encode_hex(bytes: &[u8; 32]) -> String {
+    let mut s = String::with_capacity(64);
+    for b in bytes {
+        s.push_str(&format!("{b:02x}"));
+    }
+    s
+}
+
+fn decode_hex_32(hex: &str) -> Result<[u8; 32], String> {
+    let hex = hex.trim();
+    if hex.len() != 64 {
+        return Err(format!("expected 64 hex chars, got {}", hex.len()));
+    }
+    let mut out = [0u8; 32];
+    for i in 0..32 {
+        let byte = &hex[i * 2..i * 2 + 2];
+        out[i] = u8::from_str_radix(byte, 16)
+            .map_err(|_| format!("non-hex byte at position {}", i * 2))?;
+    }
+    Ok(out)
+}
+
+// ---- framing ---------------------------------------------------------------
+
+fn read_frame<S: Read>(stream: &mut S) -> io::Result<Option<Vec<u8>>> {
+    let mut len_buf = [0u8; 4];
+    match stream.read_exact(&mut len_buf) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(e),
+    }
+    let len = u32::from_be_bytes(len_buf) as usize;
+    if len > MAX_FRAME_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("frame too large: {len} > {MAX_FRAME_BYTES}"),
+        ));
+    }
+    let mut buf = vec![0u8; len];
+    stream.read_exact(&mut buf)?;
+    Ok(Some(buf))
+}
+
+fn write_frame<S: Write>(stream: &mut S, payload: &[u8]) -> io::Result<()> {
+    if payload.len() > MAX_FRAME_BYTES {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "outbound frame too large"));
+    }
+    let len = (payload.len() as u32).to_be_bytes();
+    stream.write_all(&len)?;
+    stream.write_all(payload)?;
+    stream.flush()
+}
+
+fn write_json<S: Write, T: Serialize>(stream: &mut S, value: &T) -> io::Result<()> {
+    let bytes = serde_json::to_vec(value).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    write_frame(stream, &bytes)
+}
+
+// ---- wire types ------------------------------------------------------------
+
+/// Raw JSON wrapper for the client's first frame, captured before we know
+/// whether it's a `hello` or anything else.
+#[derive(Debug, Deserialize)]
+struct HelloFrame {
+    cmd: String,
+    proto_version: u32,
+    client_nonce: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct AuthResponseFrame {
+    cmd: String,
+    client_proof: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+enum ClientCmd {
+    Ping,
+    Subscribe {
+        #[serde(default)]
+        interval_ms: Option<u32>,
+    },
+    Unsubscribe,
+    WatchdogStart,
+    WatchdogStop,
+    WatchdogStatus,
+    Exit,
+    SetTopics {
+        #[serde(default)]
+        thermal_zones: Option<bool>,
+        #[serde(default)]
+        proc_top: Option<bool>,
+        #[serde(default)]
+        threads_pid: Option<i32>,
+    },
+    ProcList {
+        #[serde(default)]
+        id: Option<u64>,
+        #[serde(default)]
+        filter: Option<String>,
+        #[serde(default)]
+        sort: Option<String>,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
+    ProcDetail { id: u64, pid: i32 },
+    ProcThreads { id: u64, pid: i32 },
+    ProcKill { id: u64, pid: i32 },
+    SetBatteryRecording { enabled: bool },
+    GetBatteryRecording { id: u64 },
+    ClearBatteryHistory { id: u64 },
+    /// Wipe every log segment on disk across both candidate dirs (root
+    /// `<filesDir>/logs` and shell `/data/local/tmp/openmonitor/logs`).
+    /// The app cannot do this itself: even when unix permissions allow it,
+    /// SELinux blocks `untrusted_app` from unlinking `shell_data_file`
+    /// entries left over from a previous shell-mode run. Daemon is root
+    /// (or shell, in which case the shell-path entries match its own
+    /// fcontext) so it can finish the job.
+    ClearAllLogs { id: u64 },
+    /// Update the daemon-side logtap minimum priority. Scale: 0=V, 1=D,
+    /// 2=I, 3=W, 4=E. The app pushes its persisted preference here on
+    /// every successful connect so a daemon restart re-syncs from the
+    /// app's source of truth instead of starting at the hard-coded WARN
+    /// default.
+    SetLogLevel { priority: u8 },
+    /// Probe whether the cellular DIAG subsystem is reachable. Lazy-
+    /// initialises the QRTR session on first call and caches the
+    /// result for subsequent IPC clients. Reply payload describes
+    /// which QMI services (NAS / DMS / …) the modem currently
+    /// announces.
+    DiagStatus { id: u64 },
+    /// Issue a one-shot QMI query. `service` is one of `nas` / `dms`;
+    /// `message` is a daemon-side mnemonic (e.g. `signal_info`,
+    /// `ids`, `band_capabilities`). See `diag::json` for the schema.
+    DiagQuery { id: u64, service: String, message: String },
+    /// Subscribe to NAS indication push frames. After a successful
+    /// reply this connection will start receiving `diag_indication`
+    /// frames pushed asynchronously by the daemon (sig_info /
+    /// sys_info / serving_system / rf_band). Idempotent —
+    /// re-subscribing replaces the existing receiver.
+    DiagSubscribe { id: u64 },
+    /// Stop pushing indications to this connection. Pending in-flight
+    /// frames may still arrive briefly after the response.
+    DiagUnsubscribe { id: u64 },
+    /// Tear down DIAG sockets and re-bind to whatever NAS/DMS ports
+    /// the kernel name service currently announces. Use after the
+    /// modem resets (App detects via repeated query failures).
+    /// Subscribers need to re-issue `diag_subscribe` afterwards.
+    DiagRefresh { id: u64 },
+    /// Subscribe to the `DiagLogRecord` push stream (signaling tab).
+    /// On success the daemon starts pushing `diag_log_record` frames
+    /// onto this connection from the global
+    /// [`crate::diag_log_stream`] bus. Idempotent — re-subscribing
+    /// replaces the existing receiver.
+    ///
+    /// `live`: when true (default), skip the 256-frame replay buffer so
+    /// the client only receives frames that arrive *after* the subscribe.
+    /// Used by the App so opening the Signaling tab doesn't backfill
+    /// records from "before the user got there".
+    DiagLogStreamSubscribe {
+        id: u64,
+        #[serde(default = "default_live_true")]
+        live: bool,
+    },
+    /// Stop pushing `diag_log_record` frames to this connection.
+    DiagLogStreamUnsubscribe { id: u64 },
+    /// Ask the DCI client to tear down its current diag-router session
+    /// and re-run the full init handshake (clear-mask → SWITCH_LOGGING
+    /// → DCI register → SET_MASK). Used by the App's "refresh" button
+    /// when another DIAG consumer has hijacked the
+    /// MD session and the modem stops pushing frames to us.
+    DiagLogStreamReinit { id: u64 },
+    /// Begin capturing every `DiagLogRecord` published on the global
+    /// bus into a libpcap classic file (LINKTYPE_RAW, GSMTAP-over-UDP/4729).
+    /// Daemon-side singleton — Start while a previous capture is still
+    /// running returns an error. Reply payload: `{ "path": "<absolute path>" }`.
+    PcapExportStart { id: u64 },
+    /// Stop the active capture, flush, and return totals. Reply payload:
+    /// `{ "path": "...", "bytes": N, "records": M }`.
+    PcapExportStop { id: u64 },
+    /// Read a finished capture file back over the socket so the App can
+    /// re-home it into public Downloads. The daemon writes captures under
+    /// its own `data_dir`, which the unprivileged App can't reach in ADB
+    /// mode (SELinux) — streaming the bytes through the existing IPC
+    /// channel is the only transport that works in both root and shell
+    /// modes. The path is validated to live under `<data_dir>/captures/`
+    /// and end in `.pcap` so a compromised App can't turn the (possibly
+    /// root) daemon into an arbitrary-file-read oracle.
+    ///
+    /// Chunked: each call returns the slice `[offset, offset+len)` because
+    /// the IPC frame layer caps a single frame at 1 MiB and hex doubles the
+    /// payload — the App loops until `offset + chunk.len()` reaches `size`.
+    /// Reply payload: `{ "path": "...", "size": <total>, "offset": N,
+    /// "data_hex": "<this chunk>" }`.
+    PcapExportRead { id: u64, path: String, offset: u64, len: u32 },
+    /// Refresh-rate panel state. Reply: `{ "vendor": "oplus"|"vivo"|"generic",
+    /// "current_hz_x100": N, "rates": [60, 120], "locked_hz": N|null,
+    /// "ltpo": bool|null }` (`ltpo` null = no vendor LTPO control).
+    RefreshRateState { id: u64 },
+    /// Pin the display to `hz` (settings + SF backdoor / vivo rms). Replies
+    /// with the new state.
+    RefreshRateLock { id: u64, hz: u32 },
+    /// Undo [`ClientCmd::RefreshRateLock`]. Replies with the new state.
+    RefreshRateUnlock { id: u64 },
+    /// OPlus / vivo LTPO (adaptive refresh) on/off. Replies with the new state.
+    RefreshRateSetLtpo { id: u64, enabled: bool },
+    /// Start a `/system/bin/perfetto` system trace. Reply: `{ "path": "..." }`.
+    PerfettoStart { id: u64 },
+    /// Stop and finalize the trace. Reply: `{ "path": "...", "bytes": N }`.
+    /// Blocks until perfetto flushes (bounded at 15 s).
+    PerfettoStop { id: u64 },
+    /// Reply: `{ "recording": bool, "elapsed_ms": N? }`.
+    PerfettoStatus { id: u64 },
+    /// Chunked read-back of a finished trace, same reply shape as
+    /// [`ClientCmd::PcapExportRead`]. Only `openmonitor-*.perfetto-trace`
+    /// under the perfetto trace dir is readable.
+    PerfettoRead { id: u64, path: String, offset: u64, len: u32 },
+    /// Subscribe to the `CellularEvent` push stream (events tab). On
+    /// success the daemon starts pushing `cellular_event` frames onto
+    /// this connection from [`crate::events`]. Idempotent.
+    EventsSubscribe { id: u64 },
+    /// Stop pushing `cellular_event` frames to this connection.
+    EventsUnsubscribe { id: u64 },
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum DaemonFrame {
+    ServerHello {
+        proto_version: u32,
+        server_nonce: String,
+        server_proof: String,
+    },
+    AuthOk {
+        version: u32,
+        daemon_version: String,
+        git_commit: String,
+        runner: String,
+        launcher: String,
+        pid: u32,
+        start_time_ms: u64,
+    },
+    AuthFail { reason: String },
+    Pong,
+    WatchdogStatus { running: bool },
+    Error { code: i32, msg: String },
+    Response {
+        id: u64,
+        ok: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        data: Option<serde_json::Value>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        err: Option<String>,
+    },
+    DiagIndication {
+        source: String,
+        ts_us: u64,
+        payload: serde_json::Value,
+    },
+    /// Push frame for one decoded DIAG log packet (signaling tab).
+    /// `record` is the full canonical [`crate::diag_log::DiagLogRecord`]
+    /// shape — the app deserializes it directly.
+    DiagLogRecord {
+        record: crate::diag_log::DiagLogRecord,
+    },
+    /// Push frame for one high-level cellular event (events tab).
+    /// `event` is the full [`crate::events::CellularEvent`] shape.
+    CellularEvent {
+        event: crate::events::CellularEvent,
+    },
+}
+
+#[derive(Debug, Serialize)]
+struct SnapshotFrame<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    #[serde(flatten)]
+    data: &'a SnapshotData,
+}
+
+impl<'a> From<&'a SnapshotData> for SnapshotFrame<'a> {
+    fn from(data: &'a SnapshotData) -> Self {
+        SnapshotFrame { kind: "snapshot", data }
+    }
+}
+
+#[repr(i32)]
+enum ErrorCode {
+    BadRequest = 400,
+}
+
+fn send_response<S: Write, T: Serialize>(
+    stream: &mut S,
+    id: u64,
+    result: Result<T, String>,
+) {
+    let frame = match result {
+        Ok(data) => {
+            let data_value = serde_json::to_value(&data).unwrap_or(serde_json::Value::Null);
+            DaemonFrame::Response { id, ok: true, data: Some(data_value), err: None }
+        }
+        Err(msg) => DaemonFrame::Response { id, ok: false, data: None, err: Some(msg) },
+    };
+    if let Err(e) = write_json(stream, &frame) {
+        log::warn!("response id={id} write failed: {e}");
+    }
+}
+
+/// Default for [`ClientCmd::DiagLogStreamSubscribe::live`] — true so older
+/// app builds (which don't yet send the field) keep getting replay; the
+/// modern App opts in to live-only by sending `live: true` explicitly.
+fn default_live_true() -> bool {
+    true
+}

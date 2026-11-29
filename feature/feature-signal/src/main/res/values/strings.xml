@@ -1,0 +1,245 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Top-level / nav -->
+    <string name="feature_signal_no_value">—</string>
+    <!--
+        Static title rendered in the host activity's TopAppBar while the
+        user is inside the Cellular section. Stays put across RAT
+        switches and SIM swaps — only the Network tab label tracks the
+        current RAT.
+    -->
+    <string name="feature_signal_section_title">Cellular Network</string>
+
+    <!-- Tabs -->
+    <string name="feature_signal_tab_network">Network</string>
+    <string name="feature_signal_tab_diagnostics">Diagnostics</string>
+    <!-- "Overview" was renamed to "Device" when Signaling + Events were
+         folded in as siblings (2026-05-17). The resource key keeps its
+         legacy name so we don't churn every translation file. -->
+    <string name="feature_signal_tab_overview">Device</string>
+    <string name="feature_signal_tab_signaling">Signaling</string>
+    <string name="feature_signal_tab_events">Events</string>
+    <string name="feature_signal_diag_serving_network_title">Serving network</string>
+    <string name="feature_signal_diag_field_network_mode">Network mode</string>
+    <string name="feature_signal_diag_modem_identity_title">Modem identity</string>
+
+
+    <!-- Realtime DIAG (v3 Phase C — modem-side via AF_QIPCRTR) -->
+    <string name="feature_signal_diag_status_title">DIAG Session</string>
+    <string name="feature_signal_diag_status_loading">Connecting to daemon DIAG…</string>
+    <string name="feature_signal_diag_status_unavailable">Modem-direct DIAG isn\'t reachable on this device — Telephony API data is shown instead.</string>
+    <string name="feature_signal_diag_field_nas">NAS service (signal/cell)</string>
+    <string name="feature_signal_diag_field_dms">DMS service (device info)</string>
+    <string name="feature_signal_diag_field_servers_announced">Servers announced</string>
+    <string name="feature_signal_diag_signal_title">Live signal (modem-side)</string>
+    <string name="feature_signal_diag_signal_loading">Polling NAS_GET_SIGNAL_INFO…</string>
+    <string name="feature_signal_diag_signal_no_service">Modem reports no service (no SIM, airplane mode, or out of coverage).</string>
+    <string name="feature_signal_diag_signal_last_update_template">Updated %.1fs ago</string>
+    <string name="feature_signal_diag_field_baseband">Baseband version</string>
+    <string name="feature_signal_diag_field_operating_mode">Operating mode</string>
+    <string name="feature_signal_diag_band_caps_title">Band capabilities</string>
+    <string name="feature_signal_diag_field_lte_band_bitmask">LTE band bitmask</string>
+    <string name="feature_signal_diag_field_supported_bands">Supported bands</string>
+    <string name="feature_signal_diag_field_nr5g_bands">NR5G FR1 bands</string>
+    <!-- Phase A2: Serving cell + RF band -->
+    <string name="feature_signal_diag_serving_title">Serving cell (modem)</string>
+    <string name="feature_signal_diag_field_operator_name">Operator</string>
+    <string name="feature_signal_diag_field_plmn">PLMN</string>
+    <string name="feature_signal_diag_field_nr5g_serving">NR5G serving</string>
+    <string name="feature_signal_diag_field_mcc_mnc">MCC/MNC</string>
+    <string name="feature_signal_diag_field_tac">TAC</string>
+    <string name="feature_signal_diag_field_nci">NCI</string>
+    <string name="feature_signal_diag_field_pci">PCI</string>
+    <string name="feature_signal_diag_field_nr5g_arfcn">NR5G ARFCN</string>
+    <string name="feature_signal_diag_rf_title">RF band / channel</string>
+    <string name="feature_signal_diag_rf_no_data">No active RF band reported.</string>
+    <string name="feature_signal_diag_field_rf_band_label">band</string>
+    <string name="feature_signal_diag_field_lte_ca_active">LTE CA active</string>
+
+    <!-- Phase 2 polish: LTE serving cell + per-Rx chain (modem-side only) -->
+    <string name="feature_signal_diag_field_lte_serving">LTE serving</string>
+    <string name="feature_signal_diag_field_lte_global_cell_id">Global cell ID</string>
+    <string name="feature_signal_diag_field_lte_ue_state">UE state</string>
+    <string name="feature_signal_diag_value_lte_idle">Idle</string>
+    <string name="feature_signal_diag_rx_chain_title">Rx chains</string>
+    <string name="feature_signal_diag_field_rx_phase">Phase</string>
+    <string name="feature_signal_diag_field_tx_chain">Tx</string>
+    <string name="feature_signal_diag_field_tx_in_traffic">In traffic</string>
+
+    <!-- SIM selector chip -->
+    <string name="feature_signal_sim_chip_n">SIM %1$d</string>
+
+    <!-- Permission banner -->
+    <string name="feature_signal_perm_banner_title_both">Phone &amp; location permissions required</string>
+    <string name="feature_signal_perm_banner_title_phone">Phone state permission required</string>
+    <string name="feature_signal_perm_banner_title_location">Location permission required</string>
+    <string name="feature_signal_perm_banner_explain">Without these, the app can\'t read SIM, cell IDs, or signal strength.</string>
+    <string name="feature_signal_perm_banner_grant">Grant</string>
+
+    <!-- Network tab states -->
+    <string name="feature_signal_network_no_service_title">No service</string>
+    <string name="feature_signal_network_no_service_hint">Insert a SIM card or disable airplane mode</string>
+    <string name="feature_signal_serving_status_searching">Searching for network</string>
+    <string name="feature_signal_serving_status_unregistered">Not registered (signal only)</string>
+    <string name="feature_signal_serving_status_no_sim">No SIM (modem scan)</string>
+    <string name="feature_signal_serving_status_airplane">Airplane mode / radio off</string>
+    <string name="feature_signal_serving_status_emergency">Emergency calls only</string>
+    <string name="feature_signal_serving_status_banner">Showing measured signal — not attached to this cell</string>
+    <string name="feature_signal_sim_chip_no_sim">No SIM</string>
+    <string name="feature_signal_network_unknown_rat">Unknown RAT: %1$s</string>
+
+    <!-- Section headers -->
+    <string name="feature_signal_section_serving_neighbor">Serving / Neighbor Cells</string>
+    <string name="feature_signal_section_serving_config">Serving Cell Configuration</string>
+    <string name="feature_signal_section_real_rsrp">Real-time Signal</string>
+    <string name="feature_signal_section_sim_n">SIM %1$d</string>
+
+    <!-- Metrics (untranslated technical names kept in English) -->
+    <string name="feature_signal_metric_rsrp">RSRP</string>
+    <string name="feature_signal_metric_rsrq">RSRQ</string>
+    <string name="feature_signal_metric_rssi">RSSI</string>
+    <string name="feature_signal_metric_sinr">SINR</string>
+    <string name="feature_signal_metric_app_dl">App DL</string>
+    <string name="feature_signal_metric_app_ul">App UL</string>
+
+    <!-- Battery keys -->
+    <!-- Hardware keys -->
+    <!-- System keys -->
+    <!-- CSV / table headers -->
+    <string name="feature_signal_csv_header_pci">PCI</string>
+    <string name="feature_signal_csv_header_earfcn">EARFCN</string>
+    <string name="feature_signal_csv_header_nrarfcn">NRARFCN</string>
+    <string name="feature_signal_csv_header_band">Band</string>
+    <string name="feature_signal_csv_header_rsrp">RSRP</string>
+    <string name="feature_signal_csv_header_rsrq">RSRQ</string>
+    <string name="feature_signal_csv_header_sinr">SINR</string>
+    <string name="feature_signal_csv_header_ss_rsrp">SS-RSRP</string>
+    <string name="feature_signal_csv_header_ss_rsrq">SS-RSRQ</string>
+    <string name="feature_signal_csv_header_ss_sinr">SS-SINR</string>
+
+    <!-- Per-RAT serving config field labels (technical, untranslated by default) -->
+    <string name="feature_signal_field_tac">TAC</string>
+    <string name="feature_signal_field_eci">ECI</string>
+    <string name="feature_signal_field_cqi">CQI</string>
+    <string name="feature_signal_field_bandwidth_mhz">Bandwidth (MHz)</string>
+    <string name="feature_signal_field_lac">LAC</string>
+    <string name="feature_signal_field_ci">CI</string>
+    <string name="feature_signal_field_arfcn">ARFCN</string>
+    <string name="feature_signal_field_bsic">BSIC</string>
+    <string name="feature_signal_field_rxlev">RxLev</string>
+    <string name="feature_signal_field_psc">PSC</string>
+    <string name="feature_signal_field_uarfcn">UARFCN</string>
+    <string name="feature_signal_field_rscp">RSCP</string>
+    <string name="feature_signal_field_nci">NCI</string>
+    <string name="feature_signal_field_nr_bands">NR Bands</string>
+    <string name="feature_signal_metric_ss_rsrp">SS-RSRP</string>
+    <string name="feature_signal_metric_ss_rsrq">SS-RSRQ</string>
+    <string name="feature_signal_metric_ss_sinr">SS-SINR</string>
+    <string name="feature_signal_metric_csi_rsrp">CSI-RSRP</string>
+
+    <!-- Format helper used for non-translated MHz values when bandwidth is shown raw -->
+    <string name="feature_signal_format_unit_mhz_value">%1$s MHz</string>
+
+    <!-- Common formats -->
+    <string name="feature_signal_format_unit_dbm">%1$s dBm</string>
+    <string name="feature_signal_format_unit_db">%1$s dB</string>
+    <!-- SIM tab -->
+    <string name="feature_signal_sim_key_data_net">Data Network</string>
+    <string name="feature_signal_sim_key_voice_net">Voice Network</string>
+    <!-- Privilege mode badge -->
+    <string name="signal_mode_basic">Basic</string>
+    <string name="signal_mode_adb">ADB</string>
+    <string name="signal_mode_shizuku">Shizuku</string>
+    <string name="signal_mode_root">Root</string>
+    <string name="signal_mode_change">Change</string>
+    <string name="signal_mode_coverage_pct">%1$d%% fields available</string>
+    <string name="signal_mode_badge_cd" tools:ignore="PluralsCandidate">Privilege mode %1$s, %2$d percent of fields available. Tap to change.</string>
+
+    <!-- Diagnostics tab -->
+    <string name="signal_diagnostics_title">Field Availability</string>
+    <string name="signal_diagnostics_hint">Tap any row for details on why a field is locked or unsupported.</string>
+    <string name="signal_diagnostics_section_serving">Serving Cell</string>
+    <string name="signal_diagnostics_section_nr">5G NR</string>
+    <string name="signal_diagnostics_section_device">Device</string>
+    <string name="signal_diagnostics_section_advanced">Advanced</string>
+    <string name="signal_diagnostics_explain_available">Field is available in the current mode.</string>
+    <string name="signal_diagnostics_explain_locked_template">Upgrade to %1$s mode to unlock this field.</string>
+
+    <!-- Diagnostics rows -->
+    <string name="signal_diag_field_pci">PCI</string>
+    <string name="signal_diag_field_earfcn">EARFCN</string>
+    <string name="signal_diag_field_band">Band</string>
+    <string name="signal_diag_field_rsrp">RSRP</string>
+    <string name="signal_diag_field_rsrq">RSRQ</string>
+    <string name="signal_diag_field_sinr">SINR</string>
+    <string name="signal_diag_field_tac">TAC</string>
+    <string name="signal_diag_field_eci">ECI</string>
+    <string name="signal_diag_field_neighbors">Neighbors</string>
+    <string name="signal_diag_field_nci">NCI</string>
+    <string name="signal_diag_field_nrarfcn">NRARFCN</string>
+    <string name="signal_diag_field_ss_rsrp">SS-RSRP</string>
+    <string name="signal_diag_field_csi_rsrp">CSI-RSRP</string>
+    <string name="signal_diag_field_nr_freq_range">NR Frequency Range</string>
+    <string name="signal_diag_field_ca_matrix">CA Matrix</string>
+    <string name="signal_diag_field_nsa_state">NSA State</string>
+    <string name="signal_diag_field_imei_per_slot">IMEI per slot</string>
+    <string name="signal_diag_field_set_preferred_network">Set preferred network</string>
+    <string name="signal_diag_field_modem_diag">Modem DIAG</string>
+    <string name="signal_diag_field_band_lock">Band lock</string>
+    <string name="signal_diag_chip_cd">%1$s</string>
+
+    <!-- Field status chip labels -->
+    <string name="signal_status_available">Available</string>
+    <string name="signal_status_locked_template">Requires %1$s</string>
+    <string name="signal_status_unsupported_modem">Unsupported on this device</string>
+    <string name="signal_status_unsupported_phase3">Phase 3 v3</string>
+    <string name="signal_status_unsupported_phase4">Phase 4</string>
+
+    <!-- LTE / NR augmentation -->
+    <string name="signal_section_ca_matrix">Carrier Aggregation Matrix</string>
+    <string name="signal_section_locked">Locked by current mode.</string>
+    <string name="signal_section_empty">No data on this device.</string>
+    <string name="signal_field_nr_freq_range">NR Frequency Range</string>
+    <string name="signal_field_nr_state">NSA State</string>
+    <string name="signal_nr_freq_low">Low</string>
+    <string name="signal_nr_freq_mid">Mid</string>
+    <string name="signal_nr_freq_high">High</string>
+    <string name="signal_nr_freq_mmwave">mmWave</string>
+    <string name="signal_ca_pci">PCI</string>
+    <string name="signal_ca_band">Band</string>
+    <string name="signal_ca_bandwidth">BW</string>
+    <string name="signal_ca_status">Status</string>
+    <string name="signal_conn_primary">Primary</string>
+    <string name="signal_conn_secondary">Secondary</string>
+    <string name="signal_conn_none">None</string>
+    <string name="signal_ca_single">Single Carrier</string>
+    <string name="signal_ca_multi_template">%1$dCC</string>
+    <string name="signal_ca_primary_only_note">Primary carrier only — this device doesn\'t report component-carrier detail</string>
+    <string name="signal_ca_carrier_index">carrier[%1$d]</string>
+    <string name="signal_ca_role_pcc">PCC</string>
+    <string name="signal_ca_role_scc">SCC</string>
+    <string name="signal_ca_role_none">—</string>
+    <string name="signal_ca_state_activated">Configured Activated</string>
+    <string name="signal_ca_state_deactivated">Configured Deactivated</string>
+    <string name="signal_ca_state_dl">DL State</string>
+    <string name="signal_ca_state_ul">UL State</string>
+    <string name="signal_ca_bandwidth_dl">DL BW</string>
+    <string name="signal_ca_bandwidth_ul">UL BW</string>
+    <string name="signal_ca_ul_channel">UL Channel</string>
+
+    <!-- Device tab modem / IMS -->
+    <string name="signal_section_modem">Modem</string>
+    <string name="signal_section_ims">VoLTE / IMS</string>
+    <string name="signal_field_baseband">Baseband</string>
+    <string name="signal_field_ril_impl">RIL Impl</string>
+    <string name="signal_field_volte_enabled">VoLTE</string>
+    <string name="signal_field_vt_enabled">VT</string>
+    <string name="signal_field_wfc_enabled">Wi-Fi Calling</string>
+
+    <!-- Generic helpers -->
+    <string name="signal_field_unavailable">—</string>
+    <string name="signal_value_yes">Yes</string>
+    <string name="signal_value_no">No</string>
+
+</resources>

@@ -1,0 +1,329 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 権限ガイド画面 -->
+
+    <string name="mode_root_title">ROOT モード</string>
+    <string name="mode_root_tag">全機能利用可能</string>
+
+    <string name="mode_shizuku_title">Shizuku モード</string>
+    <string name="mode_shizuku_tag">FPS / プロセス等利用可能</string>
+
+    <string name="mode_basic_title">基本モード</string>
+    <string name="mode_basic_tag">基本監視のみ</string>
+
+    <!-- 権限ガイド画面 - 検出結果 -->
+    <string name="guide_probing">利用可能な権限を検出中\u2026</string>
+    <string name="guide_select_mode">権限モードを選択</string>
+    <string name="guide_use_mode">%1$s モードを使用</string>
+    <string name="guide_badge_recommended">推奨</string>
+    <string name="mode_root_detected">%1$s を検出しました</string>
+    <string name="mode_root_su_detected">su バイナリを検出しました</string>
+    <string name="mode_root_not_detected">Rootフレームワークが検出されませんでした</string>
+    <string name="mode_shizuku_running">Shizuku 実行中</string>
+    <string name="mode_shizuku_auth_root">Root 認証</string>
+    <string name="mode_shizuku_auth_adb">ADB モード</string>
+    <string name="mode_shizuku_pending">認証待ち</string>
+    <string name="mode_shizuku_installed_not_running">Shizuku はインストール済みですが実行されていません</string>
+    <string name="mode_shizuku_not_installed">Shizuku がインストールされていません</string>
+    <string name="mode_adb_subtitle">ADB経由でサーバーを手動起動</string>
+    <string name="mode_basic_subtitle">権限なし、基本的な監視のみ。</string>
+    <string name="shizuku_wait_title">Shizuku の認証を待機中</string>
+    <string name="shizuku_wait_desc">表示された Shizuku 認証ダイアログで【許可】をタップしてください。\n\nShizuku が実行されていない場合は、先に Shizuku を起動してください。</string>
+
+    <!-- クイック設定タイル -->
+    <string name="tile_label">OpenMonitor</string>
+
+    <!-- ストレージ -->
+    <string name="partitions">パーティション</string>
+
+    <!-- ネットワーク -->
+    <string name="network_connected">接続中</string>
+    <string name="network_disconnected">未接続</string>
+    <string name="realtime_speed">リアルタイム速度</string>
+    <string name="download">ダウンロード</string>
+    <string name="upload">アップロード</string>
+    <string name="total_traffic">累計トラフィック</string>
+    <string name="total_received">累計受信</string>
+    <string name="total_sent">累計送信</string>
+    <string name="wifi_details">WiFi 詳細</string>
+    <string name="signal_strength">信号強度</string>
+    <string name="network_signal_bars">シグナルバー</string>
+    <string name="link_speed">接続速度</string>
+    <string name="frequency">周波数</string>
+    <string name="ip_address">IPアドレス</string>
+    <string name="network_location_hint">SSIDとBSSIDの表示には位置情報の許可が必要です</string>
+    <string name="network_wifi_perm_banner_title">WiFi 情報を表示できません</string>
+    <string name="network_wifi_perm_banner_explain">位置情報の許可を付与すると SSID と BSSID を表示できます。</string>
+    <string name="network_wifi_perm_banner_grant">許可</string>
+    <string name="network_unknown">不明</string>
+
+    <!-- 権限設定 -->
+    <string name="perm_setup_title">必要な権限を許可</string>
+    <string name="perm_setup_subtitle">OpenMonitorの正常動作に以下の権限が必要です。すべて必須です。</string>
+    <string name="perm_overlay_title">オーバーレイ（フロートウィンドウ）</string>
+    <string name="perm_overlay_desc">他のアプリの上にリアルタイムモニターを表示</string>
+    <string name="perm_usage_title">使用状況統計</string>
+    <string name="perm_usage_desc">バッテリー使用量とアプリ使用統計を読み取り</string>
+    <string name="perm_battery_title">バッテリー最適化の無効化</string>
+    <string name="perm_battery_desc">バックグラウンドでのモニタリングサービス終了を防止</string>
+    <string name="perm_notification_title">通知</string>
+    <string name="perm_notification_desc">モニタリング用フォアグラウンドサービス通知を表示</string>
+    <string name="perm_install_title">不明なアプリのインストール</string>
+    <string name="perm_install_desc">アプリ内の更新パッケージをインストールするために必要</string>
+    <string name="perm_location_title">位置情報（任意）</string>
+    <string name="perm_location_desc">Android 10+ で WiFi SSID/BSSID および携帯セル識別子（PCI、MCC、MNC）の表示に必要。未許可の場合、信号モニターはセル情報が空欄になります。</string>
+    <string name="perm_cellular_title">携帯信号アクセス</string>
+    <string name="perm_cellular_desc">信号モニターで SIM、ネットワーク種別、セル情報（PCI/RSRP）を読み取ります。データは端末内に留まります。</string>
+    <string name="perm_optional_section">任意</string>
+
+    <!-- 自動付与バナー -->
+    <string name="perm_autograntbanner_title">権限を一括付与</string>
+    <string name="perm_autograntbanner_desc">選択した特権チャネルを使い、以下の権限を一気に付与します。1 件ずつタップする必要はありません。</string>
+    <string name="perm_autograntbanner_running">付与中…</string>
+    <string name="perm_autograntbanner_done">完了。下に赤い項目が残る場合は OEM ROM 側で禁止されている設定なので手動で切り替えてください。</string>
+    <string name="perm_autograntbanner_run">一括付与</string>
+    <string name="perm_autograntbanner_retry">再試行</string>
+    <string name="perm_go_grant">許可する</string>
+    <string name="perm_start">使用開始</string>
+    <string name="perm_grant_all_hint">続行するにはすべての権限を許可してください</string>
+
+    <!-- Daemon -->
+    <string name="app_name">OpenMonitor</string>
+    <string name="daemon_launching">モニターサービスを展開中…</string>
+    <string name="daemon_launch_failed">モニターサービスの起動に失敗</string>
+    <string name="daemon_retry">再試行</string>
+    <string name="daemon_fallback_basic">基本モードで続行</string>
+    <string name="daemon_label">デーモン</string>
+
+    <!-- 段階別の進捗と失敗メッセージ（モード選択） -->
+    <string name="guide_checking_root">Root 権限を確認中…</string>
+    <string name="guide_checking_shizuku">Shizuku に接続中…</string>
+    <string name="guide_root_unavailable_title">Root が許可されていません</string>
+    <string name="guide_root_unavailable_body">5 秒以内に Root の応答がありません。Root マネージャー（KernelSU / Magisk / APatch）を開き、OpenMonitor を許可してから再試行してください。</string>
+    <string name="guide_shizuku_unavailable_title">Shizuku の準備ができていません</string>
+    <string name="guide_shizuku_unavailable_body">5 秒以内に Shizuku binder が応答しませんでした。Shizuku Manager が動作し、権限が付与されているか確認のうえ再試行してください。</string>
+    <string name="guide_daemon_launch_timeout_body">監視デーモンが 5 秒以内に起動を完了しませんでした。再試行するか基本モードに切り替えてください。</string>
+
+    <!-- ナビゲーション -->
+    <string name="nav_back">戻る</string>
+    <string name="nav_fps_detail">FPS詳細</string>
+    <string name="nav_fps_thread_usage">スレッド使用率</string>
+    <string name="nav_process_detail">プロセス詳細</string>
+    <string name="nav_float_monitor">フロートモニター</string>
+    <string name="nav_float_alpha_settings">フロート透明度</string>
+    <string name="nav_signal">セルラー信号</string>
+    <string name="nav_signaling">セルラーシグナリング</string>
+    <string name="nav_events">セルラーイベント</string>
+    <string name="nav_key_attestation">キー認証</string>
+    <string name="nav_debug_log">デバッグログ</string>
+    <string name="nav_hardware_info">ハードウェア情報</string>
+    <string name="nav_cpu_analysis">CPU 分析</string>
+
+    <!-- 機能リスト -->
+    <string name="feature_hardware_info">ハードウェア情報</string>
+    <string name="feature_battery">バッテリー</string>
+    <string name="feature_fps_recording">FPS記録</string>
+    <string name="feature_process_monitor">プロセスモニター</string>
+    <string name="feature_float_monitor">フロートモニター</string>
+    <string name="feature_network_monitor">ネットワーク状態</string>
+    <string name="feature_signal_entry">セルラー信号</string>
+    <string name="feature_signaling_entry">セルラーシグナリング</string>
+    <string name="feature_events_entry">セルラーイベント</string>
+    <string name="feature_key_attestation">キー認証</string>
+    <string name="feature_debug_log">デバッグログ</string>
+
+    <!-- 設定 -->
+    <string name="settings_switch_mode">実行モード</string>
+    <string name="settings_daemon_running_format">running: %1$s · %2$s(%3$d)</string>
+    <string name="settings_detecting">検出中…</string>
+    <string name="settings_running">実行中</string>
+    <string name="settings_not_running">停止中</string>
+    <string name="settings_not_detected">未検出</string>
+    <string name="settings_daemon_launch_unknown">—</string>
+    <string name="settings_daemon_launch_root">ROOT</string>
+    <string name="settings_daemon_launch_shizuku">Shizuku</string>
+    <string name="settings_daemon_launch_adb">ADB</string>
+    <string name="settings_daemon_launcher_libsu">Root (libsu)</string>
+    <string name="settings_daemon_launcher_kernelsu">Root (KernelSU)</string>
+    <string name="settings_daemon_launcher_magisk">Root (Magisk)</string>
+    <string name="settings_daemon_launcher_sui">Shell (KernelSU sui)</string>
+    <string name="settings_daemon_version_mismatch">⚠ App: v%1$s@%2$s</string>
+    <string name="settings_daemon_details_title">Daemon 詳細</string>
+    <string name="settings_daemon_field_version">バージョン</string>
+    <string name="settings_daemon_field_commit">Commit</string>
+    <string name="settings_daemon_field_mode">起動方式</string>
+    <string name="settings_daemon_field_identity">実行 UID</string>
+    <string name="settings_daemon_field_pid">PID</string>
+    <string name="settings_daemon_field_uptime">稼働時間</string>
+    <string name="settings_daemon_identity_root">root (UID 0)</string>
+    <string name="settings_daemon_identity_shell">shell (UID 2000)</string>
+    <string name="settings_daemon_close">閉じる</string>
+    <string name="settings_group_software">ソフトウェア設定</string>
+    <string name="settings_group_software_update">ソフトウェア更新</string>
+    <string name="settings_group_about">バージョン情報</string>
+    <string name="settings_dual_cell">直列デュアルセル電池</string>
+    <string name="settings_cpu_calc_mode">CPU使用率の計算方式</string>
+    <string name="settings_cpu_calc_normalized">平均</string>
+    <string name="settings_cpu_calc_top_style">Top形式</string>
+    <string name="settings_cpu_calc_normalized_desc">システム CPU をコア数で割る。範囲 0–100%。</string>
+    <string name="settings_cpu_calc_top_style_desc">コアごとに加算、top と同じ。8 コア SoC で 800% に達する。</string>
+    <string name="settings_high_sampling_rate">サンプリングレートを上げる</string>
+    <string name="settings_hide_from_recents">最近のタスクから非表示</string>
+    <string name="settings_hide_from_recents_summary">最近のタスク画面で誤ってスワイプ終了するのを防ぎます</string>
+    <string name="settings_theme">テーマ</string>
+    <string name="settings_theme_summary">カラー、ダークモード、ページスケール</string>
+    <string name="settings_color_mode">カラーモード</string>
+    <string name="settings_theme_mode_system">システム</string>
+    <string name="settings_theme_mode_light">ライト</string>
+    <string name="settings_theme_mode_dark">ダーク</string>
+    <string name="settings_theme_mode_amoled">AMOLED</string>
+    <string name="settings_color_style">カラースタイル</string>
+    <string name="settings_color_spec">カラー仕様</string>
+    <string name="settings_page_scale">ページスケール</string>
+    <string name="settings_up_to_date">最新バージョンです</string>
+    <string name="app_description">軽量でモダンな Android システムモニター。リアルタイムハードウェア状態 · FPS 録画 · プロセス管理 · フロートウィンドウ · ウィジェット、Root / Shizuku / ADB に完全対応。</string>
+    <string name="settings_version_current">インストール済：%s</string>
+    <string name="settings_version_latest">最新：%s</string>
+    <string name="settings_version_switch">このチャネルの最新版に切り替え：%s</string>
+    <string name="settings_check_failed">確認失敗</string>
+    <string name="settings_check_update">更新を確認</string>
+    <!-- Update dialog -->
+    <string name="update_dialog_title">%s に更新</string>
+    <string name="update_dialog_no_changelog">更新情報はありません。</string>
+    <string name="update_dialog_download">ダウンロード</string>
+    <string name="update_dialog_cancel_download">キャンセル</string>
+    <string name="update_dialog_install">インストール</string>
+    <string name="update_dialog_retry">再試行</string>
+    <string name="update_dialog_close">閉じる</string>
+    <string name="update_dialog_minimize">バックグラウンドで継続</string>
+    <string name="update_dialog_ready_to_install">ダウンロード完了（ビルド %d）。インストールできます</string>
+    <string name="update_dialog_failed_reason">ダウンロード失敗：%s</string>
+    <string name="settings_language">言語</string>
+    <string name="settings_language_system">システムに従う</string>
+    <string name="settings_version_format">バージョン %s</string>
+    <string name="settings_adb_setup">ADB サーバー設定</string>
+    <string name="settings_adb_run_cmd">ターミナルで以下のコマンドを実行してサーバーを起動：</string>
+    <string name="settings_copy_command">コマンドをコピー</string>
+    <string name="settings_check_connection">接続確認</string>
+    <string name="settings_auto_detect_hint">起動後に自動で接続を検出します</string>
+    <string name="settings_haptic_feedback">触覚フィードバック</string>
+
+    <!-- モード名 -->
+    <string name="mode_root">Root モード</string>
+    <string name="mode_adb">ADB モード</string>
+    <string name="mode_shizuku">Shizuku モード</string>
+    <string name="mode_basic">基本モード</string>
+
+    <!-- ログ画面 -->
+    <string name="log_pause">一時停止</string>
+    <string name="log_resume">再開</string>
+    <string name="log_paused_banner">一時停止中 — タップで再開</string>
+    <string name="log_copy_all">すべてコピー</string>
+    <string name="log_clear">クリア</string>
+    <string name="log_clear_all">ログを全て消去</string>
+    <string name="log_clear_all_message">ディスク上のすべてのログセグメントを削除しますか？リアルタイムと履歴のすべてが消去され、元に戻せません。</string>
+    <string name="log_clear_all_confirm">すべて消去</string>
+    <string name="log_clear_current_message">現在のビューのログを消去しますか？この操作は元に戻せません。</string>
+    <string name="log_clear_current_confirm">消去</string>
+    <string name="log_realtime">リアルタイム</string>
+    <string name="log_source">ソース:</string>
+    <string name="log_level">レベル:</string>
+    <string name="log_empty">ログなし</string>
+
+    <!-- スプラッシュ画面 -->
+    <string name="splash_select_mode">実行モードを選択</string>
+    <string name="splash_mode_desc">Rootモードで完全なシステム情報を取得、基本モードは一部のデータのみ</string>
+    <string name="splash_checking_root">Root権限を確認中</string>
+    <string name="splash_grant_root">Root管理アプリで権限を許可してください…</string>
+    <string name="splash_root_denied">Root権限を取得できません</string>
+    <string name="splash_root_denied_detail">Root権限が検出されませんでした。確認事項：\n\n1. デバイスがRoot化済み\n2. Root管理アプリ（Magisk/KernelSU等）がインストール済み\n3. 認証ダイアログで許可済み</string>
+    <string name="splash_retry">再試行</string>
+    <string name="splash_use_basic">基本モードを使用</string>
+    <string name="splash_go_back">戻る</string>
+
+    <!-- 起動ステップ -->
+    <string name="startup_initializing">初期化中…</string>
+    <string name="startup_checking_shizuku">Shizukuサービスを確認中…</string>
+    <string name="startup_deploying_daemon">モニターサーバーを展開中…</string>
+    <string name="startup_connecting_daemon">サーバーに接続中…</string>
+    <string name="startup_almost_ready">まもなく準備完了…</string>
+    <!-- 起動失敗ダイアログ（MainActivity の段階別タイムアウト） -->
+    <string name="startup_failure_title">起動を完了できませんでした</string>
+    <string name="startup_failure_shizuku">1.6 秒以内に Shizuku から応答がありません。Shizuku Manager が動作し権限が付与されているか確認のうえ、再試行してください。</string>
+    <string name="startup_failure_launch_timeout">特権 daemon が 5 秒以内に起動しませんでした。Root / Shizuku の許可が途中で取り消されたか、ADB コマンドがまだ実行されていない可能性があります。</string>
+    <string name="startup_failure_connect_timeout">Daemon は起動しましたが 1.5 秒以内にローカルソケットへ接続できませんでした。再試行するか別のモードを選択してください。</string>
+    <string name="startup_failure_retry">再試行</string>
+    <string name="startup_failure_pick_mode">モードを変更</string>
+
+    <!-- ボトムナビゲーション -->
+    <string name="nav_features">機能</string>
+    <string name="nav_overview">概要</string>
+    <string name="nav_settings">設定</string>
+
+    <!-- モード説明 -->
+    <string name="mode_root_description">Magisk / KernelSU、完全権限。</string>
+    <string name="mode_adb_description">ADB でサーバー起動、FPS / プロセス可。</string>
+    <string name="mode_shizuku_description">Shizuku の Shell 権限、推奨。</string>
+    <string name="mode_basic_description">特権なし、FPS 不可。</string>
+
+    <!-- アバウト画面 -->
+    <string name="about_title">OpenMonitor について</string>
+    <string name="about_version">Version</string>
+    <string name="about_commit">Commit</string>
+    <string name="about_author">Author</string>
+    <string name="about_copied">コピーしました</string>
+    <string name="about_source_code">GitHub プロジェクトページ</string>
+
+    <!-- 利用規約 -->
+    <string name="agreement_scroll_hint">続行するには最後までお読みください</string>
+    <string name="agreement_accept">同意して続行</string>
+    <string name="agreement_accept_countdown">同意して続行 (%1$ds)</string>
+    <string name="agreement_decline">拒否して終了</string>
+
+    <!-- セットアップステッパー -->
+    <string name="stepper_agreement">規約</string>
+    <string name="stepper_permissions">権限</string>
+    <string name="stepper_mode">モード</string>
+
+    <!-- グループに参加 -->
+    <string name="settings_group_community">コミュニティ</string>
+    <string name="join_telegram">Telegram グループ</string>
+    <string name="join_qq_group">QQ グループ</string>
+    <string name="qq_group_number">グループ: %1$s</string>
+    <string name="qq_group_copied">QQグループ番号をコピーしました</string>
+    <string name="qq_not_installed">QQがインストールされていません</string>
+    <string name="join_qq_channel">QQ チャンネル</string>
+    <string name="qq_channel_copied">QQチャンネルIDをコピーしました</string>
+    <string name="community_join_us">参加しましょう</string>
+    <string name="community_label_qq_group">QQ グループ</string>
+    <string name="community_label_qq_channel">QQ チャンネル</string>
+    <string name="community_label_telegram">Telegram</string>
+    <string name="community_toast_qq_group">QQ グループ番号をコピーしました。起動中…</string>
+    <string name="community_toast_qq_channel">QQ チャンネル ID をコピーしました。起動中…</string>
+    <string name="community_toast_telegram">Telegram をコピーしました。起動中…</string>
+    <string name="settings_update_channel">更新チャンネル</string>
+    <string name="settings_update_channel_stable">安定版</string>
+    <string name="settings_update_channel_beta">Beta</string>
+    <string name="settings_update_channel_alpha">Alpha</string>
+
+    <!-- ダウンロードミラー -->
+    <string name="settings_download_mirror">ダウンロードサーバー</string>
+    <string name="settings_download_mirror_official">GitHub 公式</string>
+    <string name="settings_download_mirror_official_desc">api.github.com / github.com を直接利用。</string>
+    <string name="settings_download_mirror_ghfast_desc">無料 CDN 加速、中国本土で推奨。</string>
+    <string name="settings_download_mirror_ghproxy_net_desc">Cloudflare 経由、フォールバックに最適。</string>
+    <string name="settings_download_mirror_probing">測定中…</string>
+    <string name="settings_download_mirror_unreachable">接続失敗</string>
+
+    <!-- オープンソースライセンス -->
+    <string name="settings_open_source_licenses">オープンソースライセンス</string>
+    <string name="licenses_summary">このアプリは %1$d 個のオープンソースライブラリを使用しています</string>
+
+    <!-- Stop service action -->
+    <string name="action_stop_service">サービスを停止</string>
+    <string name="action_stop_service_confirm_title">監視サービスを停止しますか？</string>
+    <string name="action_stop_service_confirm_body">デーモンが終了し、フローティングオーバーレイが閉じます。監視を再開するにはアプリを再起動してください。</string>
+    <string name="action_stop_service_confirm_ok">停止</string>
+    <string name="action_cancel">キャンセル</string>
+
+</resources>

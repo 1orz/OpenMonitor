@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Empty state -->
+    <string name="feature_events_empty_title">尚無事件</string>
+    <string name="feature_events_empty_hint">數據機發生狀態變化時將顯示事件</string>
+
+    <!-- Row content -->
+    <string name="feature_events_row_unknown_kind">未知事件</string>
+
+    <!-- Outcome chip labels -->
+    <string name="feature_events_outcome_success">成功</string>
+    <string name="feature_events_outcome_failure">失敗</string>
+    <string name="feature_events_outcome_in_progress">進行中</string>
+
+    <!-- Detail sheet headers -->
+    <string name="feature_events_detail_header_meta">事件</string>
+    <string name="feature_events_detail_header_details">詳情</string>
+    <string name="feature_events_detail_no_details">此事件沒有結構化詳情。</string>
+
+    <!-- Detail field labels -->
+    <string name="feature_events_field_timestamp">時間</string>
+    <string name="feature_events_field_rat">接入技術</string>
+    <string name="feature_events_field_category">類別</string>
+    <string name="feature_events_field_outcome">結果</string>
+    <string name="feature_events_field_kind">類型</string>
+
+</resources>

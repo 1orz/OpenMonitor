@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Empty state -->
+    <string name="feature_signaling_empty_title">メッセージはまだありません</string>
+    <string name="feature_signaling_empty_hint">行をタップして展開</string>
+
+    <!-- Row subtitle -->
+    <plurals name="feature_signaling_row_size_template">
+        <item quantity="other">%1$d バイト</item>
+    </plurals>
+    <string name="feature_signaling_row_pdu_placeholder">RRC PDU</string>
+
+    <!-- Detail fields -->
+    <string name="feature_signaling_field_channel">チャネル</string>
+    <string name="feature_signaling_field_direction">方向</string>
+    <string name="feature_signaling_field_rat">RAT</string>
+    <string name="feature_signaling_field_log_code">ログコード</string>
+    <string name="feature_signaling_field_pci">PCI</string>
+    <string name="feature_signaling_field_earfcn">EARFCN</string>
+    <string name="feature_signaling_field_arfcn">ARFCN</string>
+    <string name="feature_signaling_field_pdu_bytes">PDU バイト数</string>
+
+    <!-- Detail panels -->
+    <string name="feature_signaling_detail_sip_header">SIP メッセージ</string>
+    <string name="feature_signaling_detail_pdu_hex_header">PDU（16進数）</string>
+    <string name="feature_signaling_detail_decoder_pending">ASN.1 デコーダ未接続 — 生 PDU のみ表示しています。</string>
+
+    <!-- コードビューアの文字サイズツールバー（Aa−/Aa+ ボタン） -->
+    <string name="signaling_font_smaller">文字を小さく</string>
+    <string name="signaling_font_larger">文字を大きく</string>
+
+    <!-- PCAP 録画チップ + スナックバー -->
+    <string name="signaling_record_chip_idle">録画</string>
+    <string name="signaling_record_chip_active">録画中</string>
+    <string name="signaling_record_started">PCAP 録画を開始しました</string>
+    <string name="signaling_record_saved">PCAP 保存済 · %1$d フレーム · %2$s · %3$s</string>
+    <string name="signaling_record_copy_path">パスをコピー</string>
+    <string name="signaling_record_error">録画失敗: %1$s</string>
+
+    <!-- Multi-select export action bar (long-press a row to enter) -->
+    <string name="signaling_selection_cancel">選択を解除</string>
+    <string name="signaling_selection_count" tools:ignore="PluralsCandidate">選択中 %1$d / %2$d</string>
+    <string name="signaling_selection_select_all">すべて選択</string>
+    <string name="signaling_selection_export">エクスポート</string>
+    <string name="signaling_selection_exporting">エクスポート中…</string>
+    <string name="signaling_export_saved" tools:ignore="PluralsCandidate">%1$d 件をエクスポート · %2$s · %3$s</string>
+    <string name="signaling_export_copy_path">パスをコピー</string>
+    <string name="signaling_export_error">エクスポート失敗: %1$s</string>
+
+    <!-- Manual clear button (trailing icon on the filter row) -->
+    <string name="signaling_clear_list">リストをクリア</string>
+    <string name="signaling_refresh_dci">更新（DCI 再接続）</string>
+
+    <!-- Search box (toggled by the 🔍 chip in the filter row) -->
+    <string name="signaling_search_toggle">検索を展開</string>
+    <string name="signaling_search_close">検索を閉じる</string>
+    <string name="signaling_search_hint">メソッド / IE / HEX で検索…</string>
+
+</resources>
