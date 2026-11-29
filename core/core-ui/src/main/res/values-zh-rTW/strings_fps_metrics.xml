@@ -10,6 +10,6 @@
     <string name="fps_stat_fps_per_watt">FPS/W</string>
     <string name="fps_stat_frames_analyzed">幀數</string>
     <string name="fps_stat_frame_time_based">按幀耗時</string>
-    <string name="fps_metrics_definition">卡頓(Jank)：幀耗時 &gt; 前三幀平均耗時的 2 倍，且 &gt; 83.3 ms（兩幀電影幀）；嚴重卡頓(BigJank)：條件相同但 &gt; 125 ms（三幀電影幀）。嚴重卡頓同時計入卡頓。卡頓率 = 卡頓幀耗時佔總幀耗時的比例。流暢 = 不低於目標幀率的 0.75 倍。</string>
+    <string name="fps_metrics_definition">卡頓(Jank)：幀耗時 &gt; 前三幀平均耗時的 2 倍，且 &gt; 83.3 ms（兩幀電影幀）；嚴重卡頓(BigJank)：條件相同但 &gt; 125 ms（三幀電影幀）。嚴重卡頓同時計入卡頓。卡頓率 = 卡頓幀耗時佔總幀耗時的比例。流暢 = 不低於目標幀率的 0.75 倍。超過 500 ms 的幀不會被擷取（無法與應用程式閒置區分），此類凍結不計入統計。</string>
     <string name="fps_metrics_counter_source">此記錄沒有逐幀資料：卡頓次數來自守護程序的即時計數，卡頓率不可用。</string>
 </resources>

@@ -10,10 +10,14 @@ import kotlin.math.sqrt
  * statistics need. Built from either `FpsFrameRecord` (UI) or
  * `FpsFrameDataEntity` (CSV export) so both surfaces compute identical numbers.
  *
+ * @param fps window FPS from the daemon. Every stored window is a daemon
+ *   snapshot, so a session with any `fps > 0` window had live jank counters.
  * @param jankCount / bigJankCount the daemon's *cumulative* counters (reset to 0
  *   on an app switch). Only used as a fallback when no per-frame data exists.
  * @param frameTimesMs present-to-present frame times captured in this window,
- *   chronological. Empty for BASIC-mode or pre-v13 recordings.
+ *   chronological. Empty for BASIC-mode or pre-v13 recordings. The daemon only
+ *   keeps intervals in `(0, 500]` ms and at most [FpsSessionMetrics.DAEMON_MAX_WINDOW_FRAMES]
+ *   per window (see `window_frame_times_x100` in daemon-rust/src/fps.rs).
  * @param powerW battery power as displayed (cell multiplier already applied);
  *   sign is ignored, `0` = unavailable.
  */
@@ -92,6 +96,12 @@ data class FpsSessionMetricsResult(
  *   Every BigJank is also a Jank, so [FpsSessionMetricsResult.jankCount]
  *   includes big janks.
  * - **Stutter** (%): Σ frame time of Jank frames / Σ all frame time.
+ * - **Capture limits**: the daemon drops present-to-present intervals over
+ *   500 ms (it can't tell a freeze from an idle / paused app) and keeps at most
+ *   [DAEMON_MAX_WINDOW_FRAMES] frames per window. So a > 500 ms freeze is never
+ *   counted as a BigJank and is missing from Stutter and the frame-time lows;
+ *   a capped window loses its oldest frames, so the 3-frame history restarts
+ *   there rather than spanning the gap.
  * - **Jank/10min, Jank/h**: count normalised by the analysed time. With frame
  *   data that is the time the stored frames cover (the recorder may not keep
  *   every daemon window), so the rate stays unbiased by sampling gaps.
@@ -118,6 +128,9 @@ object FpsSessionMetrics {
     const val HISTORY_FRAMES: Int = 3
     const val SMOOTH_RATIO: Double = 0.75
     const val MIN_FRAMES_FOR_FRAME_LOWS: Int = 100
+    /** `MAX_WINDOW_FRAMES` in the daemon's `window_frame_times_x100`: a window
+     *  this full was truncated at its start. */
+    const val DAEMON_MAX_WINDOW_FRAMES: Int = 128
 
     /** Common panel refresh rates and in-game frame caps. */
     private val STANDARD_RATES = intArrayOf(24, 25, 30, 40, 45, 48, 50, 60, 72, 75, 90, 100, 120, 144, 165, 240)
@@ -165,8 +178,10 @@ object FpsSessionMetrics {
         } else {
             val j = counterDeltas(samples.map { it.jankCount })
             val b = counterDeltas(samples.map { it.bigJankCount })
-            val anyCounter = samples.any { it.jankCount > 0 || it.bigJankCount > 0 }
-            jankSource = if (anyCounter) JankSource.COUNTER else JankSource.NONE
+            // Availability comes from where the data came from, not the counter
+            // values: a clean daemon session legitimately keeps them at 0.
+            val countersAvailable = samples.any { it.fps > 0.0 }
+            jankSource = if (countersAvailable) JankSource.COUNTER else JankSource.NONE
             bigJank = b
             // Daemon counters are exclusive (big jank not counted as jank).
             jank = j + b
@@ -179,9 +194,10 @@ object FpsSessionMetrics {
         val fivePctLow: Double
         val lowFromFrames = frames.frameCount >= MIN_FRAMES_FOR_FRAME_LOWS
         if (lowFromFrames) {
-            val desc = frames.allFrames.sortedDescending()
-            onePctLow = slowestAverageFps(desc, 0.01)
-            fivePctLow = slowestAverageFps(desc, 0.05)
+            val sorted = frames.allFrames.copyOf()
+            sorted.sort()
+            onePctLow = slowestAverageFps(sorted, 0.01)
+            fivePctLow = slowestAverageFps(sorted, 0.05)
         } else {
             onePctLow = windowOneLow
             fivePctLow = windowFiveLow
@@ -261,7 +277,8 @@ object FpsSessionMetrics {
         val frameCount: Int,
         val totalMs: Long,
         val jankMs: Long,
-        val allFrames: List<Int>,
+        /** Every analysed frame time, chronological; size == [frameCount]. */
+        val allFrames: IntArray,
         val windowJank: List<Int>,
         val windowBigJank: List<Int>,
     )
@@ -269,14 +286,18 @@ object FpsSessionMetrics {
     /**
      * Runs the PerfDog state machine across all stored frames in order. The
      * three-frame history carries over between consecutive windows of the same
-     * app and resets on an app switch or a window without frame data. A window
-     * that exactly repeats the previous one (see [isStaleRepeat]) is a re-read
-     * of a stale daemon snapshot and is skipped so frames aren't counted twice.
+     * app and resets on an app switch, a window without frame data, or a
+     * window the daemon truncated (its oldest frames are missing). A window
+     * that re-reads a stale daemon snapshot (see [isStaleRepeat]) is skipped
+     * so frames aren't counted twice.
      */
     internal fun analyzeFrames(samples: List<FpsMetricsSample>): FrameAnalysis {
         val windowJank = ArrayList<Int>(samples.size)
         val windowBig = ArrayList<Int>(samples.size)
-        val all = ArrayList<Int>()
+        // Unboxed: a long session holds hundreds of thousands of frames.
+        val all = IntArray(samples.sumOf { it.frameTimesMs.size })
+        var n = 0
+        val stepMs = medianStepMs(samples)
         val history = ArrayDeque<Int>(HISTORY_FRAMES)
         var totalMs = 0L
         var jankMs = 0L
@@ -289,10 +310,11 @@ object FpsSessionMetrics {
             val ft = s.frameTimesMs
             if (ft.isEmpty()) {
                 history.clear()
-            } else if (prev != null && isStaleRepeat(prev, s)) {
+            } else if (prev != null && isStaleRepeat(prev, s, stepMs)) {
                 // duplicate window: contributes nothing
             } else {
                 if (prevPkg != null && s.packageName != prevPkg) history.clear()
+                if (ft.size >= DAEMON_MAX_WINDOW_FRAMES) history.clear()
                 for (t in ft) {
                     if (t <= 0) continue
                     if (history.size == HISTORY_FRAMES) {
@@ -306,7 +328,7 @@ object FpsSessionMetrics {
                     if (history.size == HISTORY_FRAMES) history.removeFirst()
                     history.addLast(t)
                     totalMs += t
-                    all.add(t)
+                    all[n++] = t
                 }
             }
             prev = s
@@ -314,26 +336,36 @@ object FpsSessionMetrics {
             windowJank.add(j)
             windowBig.add(b)
         }
-        return FrameAnalysis(all.size, totalMs, jankMs, all, windowJank, windowBig)
+        return FrameAnalysis(n, totalMs, jankMs, all.copyOf(n), windowJank, windowBig)
     }
 
     /**
      * Same daemon snapshot read twice: every field the daemon produces for the
-     * window is identical. A genuinely new window virtually never repeats the
-     * exact frame list *and* the FPS *and* both cumulative jank counters.
+     * window is identical, *and* either it arrived much sooner than the normal
+     * sampling step or the frame list has varied pacing. At a steady refresh
+     * rate every frame rounds to the same ms (60 Hz -> all 17), so two real
+     * consecutive windows can match field for field; those are only dropped
+     * when the timing says they can't be two separate windows. A repeated list
+     * with mixed frame times is too specific to recur by chance.
      */
-    private fun isStaleRepeat(prev: FpsMetricsSample, cur: FpsMetricsSample): Boolean =
-        cur.frameTimesMs == prev.frameTimesMs &&
+    private fun isStaleRepeat(prev: FpsMetricsSample, cur: FpsMetricsSample, stepMs: Long): Boolean {
+        val identical = cur.frameTimesMs == prev.frameTimesMs &&
             cur.fps == prev.fps &&
             cur.jankCount == prev.jankCount &&
             cur.bigJankCount == prev.bigJankCount
+        if (!identical) return false
+        val early = cur.timestampMs - prev.timestampMs < stepMs / 2
+        val first = cur.frameTimesMs.first()
+        val varied = cur.frameTimesMs.any { it != first }
+        return early || varied
+    }
 
-    /** Average FPS over the slowest [fraction] of frames; [descFrames] sorted descending. */
-    internal fun slowestAverageFps(descFrames: List<Int>, fraction: Double): Double {
-        if (descFrames.isEmpty()) return 0.0
-        val n = ceil(descFrames.size * fraction).toInt().coerceIn(1, descFrames.size)
+    /** Average FPS over the slowest [fraction] of frames; [ascFrames] sorted ascending. */
+    internal fun slowestAverageFps(ascFrames: IntArray, fraction: Double): Double {
+        if (ascFrames.isEmpty()) return 0.0
+        val n = ceil(ascFrames.size * fraction).toInt().coerceIn(1, ascFrames.size)
         var sum = 0L
-        for (i in 0 until n) sum += descFrames[i]
+        for (i in ascFrames.size - n until ascFrames.size) sum += ascFrames[i]
         return if (sum > 0) n * 1000.0 / sum else 0.0
     }
 
@@ -341,10 +373,15 @@ object FpsSessionMetrics {
     internal fun wallSeconds(samples: List<FpsMetricsSample>): Double {
         if (samples.isEmpty()) return 0.0
         if (samples.size == 1) return 1.0
-        val gaps = samples.zipWithNext { a, b -> b.timestampMs - a.timestampMs }.filter { it > 0 }.sorted()
-        val step = if (gaps.isNotEmpty()) gaps[gaps.size / 2] else 1000L
+        val step = medianStepMs(samples)
         val span = (samples.last().timestampMs - samples.first().timestampMs).coerceAtLeast(0L) + step
         return span / 1000.0
+    }
+
+    /** Median positive gap between consecutive samples (the sampling step), ms. */
+    internal fun medianStepMs(samples: List<FpsMetricsSample>): Long {
+        val gaps = samples.zipWithNext { a, b -> b.timestampMs - a.timestampMs }.filter { it > 0 }.sorted()
+        return if (gaps.isNotEmpty()) gaps[gaps.size / 2] else 1000L
     }
 
     private fun ratePer(count: Int, seconds: Double, per: Double): Double =

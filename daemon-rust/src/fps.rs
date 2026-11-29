@@ -764,6 +764,10 @@ fn window_frame_times_x100(timestamps: &[i64], since_ns: i64) -> Vec<i32> {
         }
     }
     // A 500 ms window holds ~30 frames @60 Hz, ~60 @120 Hz; cap well above that.
+    // Mirrored as `FpsSessionMetrics.DAEMON_MAX_WINDOW_FRAMES` (app side), which
+    // restarts the jank history on a capped window since its oldest frames are
+    // gone. Intervals > 500 ms never reach the list, so session metrics can't
+    // count such freezes; the app documents that limit.
     const MAX_WINDOW_FRAMES: usize = 128;
     if out.len() > MAX_WINDOW_FRAMES {
         out.drain(0..out.len() - MAX_WINDOW_FRAMES);

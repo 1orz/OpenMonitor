@@ -99,6 +99,37 @@ class FpsSessionMetricsTest {
     }
 
     @Test
+    fun `identical steady windows one sampling step apart are both counted`() {
+        // At a steady 60 Hz every frame rounds to 17 ms, so two real windows match.
+        val frames = List(30) { 17 }
+        val r = FpsSessionMetrics.compute(
+            listOf(sample(0, frames), sample(1000, frames), sample(2000, frames)),
+        )
+        assertEquals(90, r.frameCount)
+        assertEquals(90 * 17 / 1000.0, r.analyzedSeconds, 1e-9)
+    }
+
+    @Test
+    fun `identical steady window read well inside the sampling step is a stale repeat`() {
+        val frames = List(30) { 17 }
+        val r = FpsSessionMetrics.compute(
+            listOf(sample(0, frames), sample(1000, frames), sample(1100, frames), sample(2000, frames)),
+        )
+        assertEquals(90, r.frameCount)
+    }
+
+    @Test
+    fun `history restarts after a window truncated at the daemon frame cap`() {
+        // 128 frames = capped window: its oldest frames are missing, so the
+        // 100 ms frame must not be judged against the previous window's history.
+        val capped = listOf(100) + List(FpsSessionMetrics.DAEMON_MAX_WINDOW_FRAMES - 1) { 8 }
+        val r = FpsSessionMetrics.compute(
+            listOf(sample(0, listOf(17, 17, 17)), sample(1000, capped)),
+        )
+        assertEquals(0, r.jankCount)
+    }
+
+    @Test
     fun `stutter is share of frame time spent in jank frames`() {
         val r = FpsSessionMetrics.compute(listOf(sample(0, listOf(17, 17, 17, 100))))
         assertEquals(100.0 * 100.0 / 151.0, r.stutterPct!!, 1e-6)
@@ -141,6 +172,21 @@ class FpsSessionMetricsTest {
         assertEquals(5.0, r.analyzedSeconds, 1e-9)
         assertNull(r.stutterPct)
         assertEquals(7 * 600.0 / 5.0, r.jankPer10Min, 1e-9)
+    }
+
+    @Test
+    fun `clean daemon session without frames reports zero jank not missing data`() {
+        val samples = List(5) { sample(it * 1000L) }
+        val r = FpsSessionMetrics.compute(samples)
+        assertEquals(JankSource.COUNTER, r.jankSource)
+        assertEquals(0, r.jankCount)
+        assertEquals(0.0, r.jankPerHour, 0.0)
+    }
+
+    @Test
+    fun `session that never drew has no jank source`() {
+        val r = FpsSessionMetrics.compute(List(3) { sample(it * 1000L, fps = 0.0) })
+        assertEquals(JankSource.NONE, r.jankSource)
     }
 
     // ---- target FPS / smoothness ----

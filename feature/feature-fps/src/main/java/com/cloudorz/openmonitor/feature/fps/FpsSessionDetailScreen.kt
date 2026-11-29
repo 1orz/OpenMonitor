@@ -76,6 +76,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -141,8 +142,10 @@ import java.util.Locale
 import android.content.Context
 import androidx.core.content.edit
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val FpsColor = Color(0xFF42A5F5)
 private val TempColor = Color(0xFFFF7043)
@@ -440,6 +443,12 @@ private fun FpsSessionDetailContent(
         return
     }
 
+    // Session metrics walk every stored frame (hundreds of thousands for a long
+    // session): compute once, off the main thread, and share with both cards.
+    val fpsStats by produceState<FpsStats?>(null, records) {
+        value = withContext(Dispatchers.Default) { computeFpsStats(records) }
+    }
+
     var chartsReady by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         delay(400)
@@ -457,8 +466,10 @@ private fun FpsSessionDetailContent(
         ) {
             state.deviceInfo?.let { DeviceInfoCard(it) }
             if (session != null) SessionHeaderCard(session, dateFormat)
-            PerformanceScoreCard(records)
-            StatsGridCard(records)
+            fpsStats?.let { stats ->
+                PerformanceScoreCard(records, stats)
+                StatsGridCard(stats)
+            }
             AppSwitchTimeline(records)
             if (sectionVisibility[ChartSection.FPS_TEMP] != false) {
                 if (chartsReady) FpsTempChart(records, onFullscreen = { onFullscreenChart(ChartSection.FPS_TEMP.name) }) else ChartSkeleton()
@@ -712,7 +723,7 @@ private fun gradeColor(grade: String): Color = when (grade) {
 }
 
 @Composable
-private fun PerformanceScoreCard(records: List<FpsFrameRecord>) {
+private fun PerformanceScoreCard(records: List<FpsFrameRecord>, stats: FpsStats) {
     val view = LocalView.current
     var showBetaInfo by remember { mutableStateOf(false) }
     if (showBetaInfo) {
@@ -727,7 +738,6 @@ private fun PerformanceScoreCard(records: List<FpsFrameRecord>) {
             },
         )
     }
-    val stats = remember(records) { computeFpsStats(records) }
     val score = remember(stats) { computeScore(stats) }
     val grade = scoreGrade(score)
     val color = gradeColor(grade)
@@ -869,8 +879,7 @@ private fun ScoreDetailRow(label: String, subScore: Int, weight: Int) {
 // ---- Stats Grid ----
 
 @Composable
-private fun StatsGridCard(records: List<FpsFrameRecord>) {
-    val stats = remember(records) { computeFpsStats(records) }
+private fun StatsGridCard(stats: FpsStats) {
     val m = stats.metrics
 
     Card(
