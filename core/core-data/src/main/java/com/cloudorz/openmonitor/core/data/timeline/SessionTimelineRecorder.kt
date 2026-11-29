@@ -17,13 +17,17 @@ import com.cloudorz.openmonitor.core.model.fps.SessionTimelineEvent
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.cancellation.CancellationException
@@ -70,7 +74,9 @@ class SessionTimelineRecorder @Inject constructor(
      */
     fun launchIn(scope: CoroutineScope, sessionId: Long, sessionStartMs: Long): Job = scope.launch {
         val eventsHold = daemonEvents.holdSubscription()
-        val cellularHold = cellularRepository.hold()
+        // Lightweight: only callbacks + a slow pulse, so the cellular source
+        // doesn't add dumpsys / binder load to the recording it measures.
+        val cellularHold = cellularRepository.hold(lightweight = true)
         try {
             coroutineScope {
                 launchSource("daemon-events") { collectDaemonEvents(sessionId, sessionStartMs) }
@@ -146,14 +152,18 @@ class SessionTimelineRecorder @Inject constructor(
     }
 
     private suspend fun collectRefreshRate(sessionId: Long) {
-        var previous: Int? = null
+        val debouncer = RefreshRateDebouncer()
         displayDataSource.observeLiveDisplay(1_000L)
             .map { it.refreshRateHz.roundToInt() }
             .distinctUntilChanged()
-            .collect { hz ->
-                SessionTimelineMapper.refreshRateChange(System.currentTimeMillis(), previous, hz)
-                    ?.let { record(sessionId, it) }
-                if (hz > 0) previous = hz
+            .collectLatest { hz ->
+                debouncer.onSample(System.currentTimeMillis(), hz)
+                // A newer rate cancels this wait (collectLatest), so only a
+                // rate that held for the whole window settles.
+                delay(RefreshRateDebouncer.DEFAULT_MIN_HOLD_MS)
+                val event = debouncer.onSettled(System.currentTimeMillis()) ?: return@collectLatest
+                // Don't let the next sample cancel the write of a settled event.
+                withContext(NonCancellable) { record(sessionId, event) }
             }
     }
 

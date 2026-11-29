@@ -143,14 +143,28 @@ class CellularRepository @Inject constructor(
     // start()/stop() (one boolean holder) plus any [hold] handles (the FPS
     // session timeline). Listeners run while either is active.
     private val holdLock = Any()
-    private var uiStarted = false
+    @Volatile private var uiStarted = false
     private var holdCount = 0
+    @Volatile private var fullHoldCount = 0
+
+    /**
+     * Only lightweight holds are open (no screen, no full hold): the pulse
+     * slows to [LIGHTWEIGHT_PULSE_MS] and skips dumpsys / getprop and the
+     * DeviceInfo rebuild, so a hold during an FPS recording doesn't load the
+     * device being measured. Telephony callbacks still emit as usual.
+     */
+    private val isLightweight: Boolean
+        get() = !uiStarted && fullHoldCount == 0
 
     /** Idempotent — calling twice is a no-op. */
     override fun start() {
         synchronized(holdLock) {
+            val wasLightweight = started && isLightweight
             uiStarted = true
             startListening()
+            // The slow lightweight pulse may be mid-sleep and its
+            // augmentations stale; restart it for an immediate full tick.
+            if (wasLightweight) startPulse()
         }
     }
 
@@ -167,17 +181,25 @@ class CellularRepository @Inject constructor(
      * recording (works in every privilege mode). The screen's [stop] won't
      * tear the listeners down while a hold is open, and closing the hold
      * won't stop them while the screen is showing. Extra closes are ignored.
+     *
+     * A [lightweight] hold only needs the serving cell / RAT: while nothing
+     * else is holding, the pulse runs slowly and skips the dumpsys / getprop
+     * augmenters and DeviceInfo refresh (see [isLightweight]).
      */
-    fun hold(): AutoCloseable {
+    fun hold(lightweight: Boolean = false): AutoCloseable {
         synchronized(holdLock) {
+            val wasLightweight = started && isLightweight
             holdCount++
+            if (!lightweight) fullHoldCount++
             startListening()
+            if (wasLightweight && !isLightweight) startPulse()
         }
         val released = java.util.concurrent.atomic.AtomicBoolean(false)
         return AutoCloseable {
             if (released.compareAndSet(false, true)) {
                 synchronized(holdLock) {
                     holdCount--
+                    if (!lightweight) fullHoldCount--
                     if (holdCount == 0 && !uiStarted) stopListening()
                 }
             }
@@ -203,7 +225,9 @@ class CellularRepository @Inject constructor(
                 lastAugmentations = null
                 lastBaseband = null
                 augmentTickCounter = 0
-                refreshAugmentationsNow()
+                // Lightweight holds never run the augmenters; the pulse
+                // picks them up once a full holder arrives.
+                if (!isLightweight) refreshAugmentationsNow()
                 emitSnapshot()
             }
         }
@@ -229,15 +253,17 @@ class CellularRepository @Inject constructor(
         pulseJob?.cancel()
         pulseJob = scope.launch {
             while (started) {
+                val lightweight = isLightweight
                 refreshActiveCellInfo()
-                refreshAugmentationsTick()
-                emitSnapshot(refreshDevice = true)
+                if (!lightweight) refreshAugmentationsTick()
+                emitSnapshot(refreshDevice = !lightweight)
                 // Honour the user's chosen collection interval (the "采集频率"
                 // setting). The same StateFlow drives BasicModeSnapshotSource and
                 // DaemonClient, so all monitors tick at one cadence the user can
                 // tune in one place. Read .value each loop so changes apply
                 // without restarting the pulse.
-                delay(refreshIntervalProvider.intervalMs.value)
+                val interval = refreshIntervalProvider.intervalMs.value
+                delay(if (lightweight) maxOf(interval, LIGHTWEIGHT_PULSE_MS) else interval)
             }
         }
     }
@@ -531,8 +557,17 @@ class CellularRepository @Inject constructor(
         }
         // BASIC (or a dumpsys miss): summarise CA / EN-DC from the public
         // framework APIs so the CA panel and 5G NSA flag aren't empty.
-        val augmentation = dumpsysAugmentation
-            ?: sortedStates.getOrNull(activeIndex)?.let { frameworkAugmentation(it) }
+        // dumpsys doesn't report the TelephonyDisplayInfo override; carry the
+        // framework's so the NSA label doesn't depend on which source won
+        // (and doesn't flip when the augmenters pause for a lightweight hold).
+        val activeState = sortedStates.getOrNull(activeIndex)
+        val augmentation = dumpsysAugmentation?.let { aug ->
+            if (aug.displayOverride != null) {
+                aug
+            } else {
+                aug.copy(displayOverride = activeState?.overrideNetworkType?.let { FrameworkTelephonyMapper.overrideLabel(it) })
+            }
+        } ?: activeState?.let { frameworkAugmentation(it) }
         val mode = permissionManager.currentMode.value
 
         val device = if (refreshDevice || cachedDeviceInfo == null) {
@@ -1078,6 +1113,9 @@ class CellularRepository @Inject constructor(
         private const val BASEBAND_REFRESH_TICKS = 5
         private const val PER_SUB_STALE_PULSES = 3L
         private const val PER_SUB_STALE_MIN_MS = 3_000L
+
+        /** Pulse cadence while only lightweight holds keep the listeners alive. */
+        private const val LIGHTWEIGHT_PULSE_MS = 5_000L
 
         /**
          * Pure function that maps [mode] x [sdk] to the field-availability
