@@ -122,14 +122,12 @@ import com.patrykandpatrick.vico.compose.cartesian.rememberVicoZoomState
 import com.patrykandpatrick.vico.compose.common.Fill
 import com.patrykandpatrick.vico.compose.common.Insets
 import com.patrykandpatrick.vico.compose.common.LegendItem
-import com.patrykandpatrick.vico.compose.common.ProvideVicoTheme
 import com.patrykandpatrick.vico.compose.common.component.ShapeComponent
 import com.patrykandpatrick.vico.compose.common.component.rememberLineComponent
 import com.patrykandpatrick.vico.compose.common.component.rememberTextComponent
 import com.patrykandpatrick.vico.compose.common.data.ExtraStore
 import com.patrykandpatrick.vico.compose.common.rememberHorizontalLegend
 import com.patrykandpatrick.vico.compose.common.vicoTheme
-import com.patrykandpatrick.vico.compose.m3.common.rememberM3VicoTheme
 import com.patrykandpatrick.vico.compose.cartesian.data.CartesianLayerRangeProvider
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -209,6 +207,7 @@ internal enum class ChartSection(val labelRes: Int) {
     TEMPERATURE(R.string.fps_section_temperature),
     DDR_FREQ(R.string.fps_section_ddr_freq),
     MEMORY(R.string.fps_section_memory),
+    SESSION_EVENTS(R.string.fps_section_session_events),
     THREAD_USAGE(R.string.fps_section_thread_usage),
 }
 
@@ -443,7 +442,13 @@ private fun FpsSessionDetailContent(
         chartsReady = true
     }
 
-    ProvideVicoTheme(rememberM3VicoTheme()) {
+    // Session-timeline markers drawn on every chart below (hidden together
+    // with the event list via the "Session Events" section toggle).
+    val showSessionEvents = sectionVisibility[ChartSection.SESSION_EVENTS] != false
+    val allTimelineMarkers = rememberTimelineChartMarkers(records, state.timelineEvents)
+    val timelineMarkers = if (showSessionEvents) allTimelineMarkers else emptyList()
+
+    ProvideVicoThemeWithTimeline(timelineMarkers) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -497,6 +502,9 @@ private fun FpsSessionDetailContent(
             }
             if (sectionVisibility[ChartSection.MEMORY] != false) {
                 if (chartsReady) MemoryChart(records, onFullscreen = { onFullscreenChart(ChartSection.MEMORY.name) }) else ChartSkeleton()
+            }
+            if (showSessionEvents) {
+                SessionTimelineCard(records, state.timelineEvents)
             }
             if (sectionVisibility[ChartSection.THREAD_USAGE] != false) {
                 val resolvedId = state.session?.sessionId ?: sessionIdArg
@@ -1242,6 +1250,9 @@ internal fun VicoLineChart(
 
     val modelProducer = remember { CartesianChartModelProducer() }
     val bottomFormatter = remember(records) { timeFormatter(records) }
+    // Session-timeline markers share the x axis (record index) with the series.
+    val timelineDecoration = rememberTimelineMarkerDecoration(LocalSessionTimelineMarkers.current)
+    val decorations = remember(timelineDecoration) { listOfNotNull(timelineDecoration) }
     val startFormatter = if (integerStart || startSuffix.isNotEmpty()) {
         CartesianValueFormatter { _, value, _ -> value.toInt().toString() }
     } else {
@@ -1347,6 +1358,7 @@ internal fun VicoLineChart(
             ),
             marker = marker,
             markerController = CartesianMarkerController.rememberToggleOnTap(),
+            decorations = decorations,
             legend = rememberHorizontalLegend(
                 items = { extraStore ->
                     // The chart draws series in layer order (start first, then end).

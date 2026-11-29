@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fps_section_session_events">会话事件</string>
+    <string name="fps_session_events_count">事件：%1$d</string>
+    <string name="fps_session_events_hint">图表中的虚线标记了这些事件。点按图表可查看该时刻的事件。</string>
+    <string name="fps_session_events_show_all">显示全部（%1$d）</string>
+    <string name="fps_session_events_show_less">收起</string>
+    <string name="fps_event_cat_cellular">基带</string>
+    <string name="fps_event_cat_cell_change">小区切换</string>
+    <string name="fps_event_cat_rat_change">制式切换</string>
+    <string name="fps_event_cat_thermal">温控</string>
+    <string name="fps_event_cat_charger">充电器</string>
+    <string name="fps_event_cat_refresh_rate">刷新率</string>
+</resources>

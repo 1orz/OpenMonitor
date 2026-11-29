@@ -28,8 +28,6 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cloudorz.openmonitor.core.ui.R
 import com.cloudorz.openmonitor.core.ui.hapticClick
-import com.patrykandpatrick.vico.compose.common.ProvideVicoTheme
-import com.patrykandpatrick.vico.compose.m3.common.rememberM3VicoTheme
 
 @Composable
 fun FpsChartFullscreenScreen(
@@ -76,7 +74,7 @@ fun FpsChartFullscreenScreen(
                 }
             }
             else -> {
-                ProvideVicoTheme(rememberM3VicoTheme()) {
+                ProvideVicoThemeWithTimeline(rememberTimelineChartMarkers(state.records, state.timelineEvents)) {
                     Box(
                         Modifier
                             .fillMaxSize()
@@ -119,6 +117,6 @@ private fun RenderFullscreenChart(section: ChartSection, state: FpsSessionDetail
         ChartSection.TEMPERATURE -> TemperatureChart(records, fullscreen = true)
         ChartSection.DDR_FREQ -> DdrFreqChart(records, fullscreen = true)
         ChartSection.MEMORY -> MemoryChart(records, fullscreen = true)
-        ChartSection.THREAD_USAGE -> Unit
+        ChartSection.SESSION_EVENTS, ChartSection.THREAD_USAGE -> Unit
     }
 }

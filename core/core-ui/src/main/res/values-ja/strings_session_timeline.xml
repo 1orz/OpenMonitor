@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fps_section_session_events">セッションイベント</string>
+    <string name="fps_session_events_count">イベント：%1$d</string>
+    <string name="fps_session_events_hint">グラフ上の破線がこれらのイベントを示します。グラフをタップすると、その時点のイベントを表示します。</string>
+    <string name="fps_session_events_show_all">すべて表示（%1$d）</string>
+    <string name="fps_session_events_show_less">折りたたむ</string>
+    <string name="fps_event_cat_cellular">モデム</string>
+    <string name="fps_event_cat_cell_change">セル切替</string>
+    <string name="fps_event_cat_rat_change">RAT切替</string>
+    <string name="fps_event_cat_thermal">サーマル</string>
+    <string name="fps_event_cat_charger">充電器</string>
+    <string name="fps_event_cat_refresh_rate">リフレッシュレート</string>
+</resources>

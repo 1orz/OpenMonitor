@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FPS session timeline: cellular / system events captured during a
+     recording, drawn as chart markers and listed below the charts. -->
+<resources>
+    <string name="fps_section_session_events">Session Events</string>
+    <string name="fps_session_events_count">Events: %1$d</string>
+    <string name="fps_session_events_hint">Dashed lines on the charts mark these events. Tap a chart to see the events at that moment.</string>
+    <string name="fps_session_events_show_all">Show all (%1$d)</string>
+    <string name="fps_session_events_show_less">Show less</string>
+    <string name="fps_event_cat_cellular">Modem</string>
+    <string name="fps_event_cat_cell_change">Cell change</string>
+    <string name="fps_event_cat_rat_change">RAT change</string>
+    <string name="fps_event_cat_thermal">Thermal</string>
+    <string name="fps_event_cat_charger">Charger</string>
+    <string name="fps_event_cat_refresh_rate">Refresh rate</string>
+</resources>
