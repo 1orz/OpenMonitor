@@ -8,9 +8,11 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
+import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -22,6 +24,11 @@ import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import com.cloudorz.openmonitor.core.common.PermissionManager
 import com.cloudorz.openmonitor.core.common.PrivilegeMode
+import com.cloudorz.openmonitor.core.data.alert.AlertEvaluator
+import com.cloudorz.openmonitor.core.data.alert.AlertRuleType
+import com.cloudorz.openmonitor.core.data.alert.AlertSample
+import com.cloudorz.openmonitor.core.data.alert.AlertSettingsRepository
+import com.cloudorz.openmonitor.core.data.alert.CpuThrottleReader
 import com.cloudorz.openmonitor.core.data.datasource.FpsDataSource
 import com.cloudorz.openmonitor.core.data.datasource.AggregatedMonitorDataSource
 import com.cloudorz.openmonitor.core.data.datasource.BatteryDataSource
@@ -30,7 +37,9 @@ import com.cloudorz.openmonitor.core.data.datasource.GpuDataSource
 import com.cloudorz.openmonitor.core.data.datasource.AppInfoResolver
 import com.cloudorz.openmonitor.core.data.datasource.ForegroundAppDataSource
 import com.cloudorz.openmonitor.core.data.datasource.ThermalDataSource
+import com.cloudorz.openmonitor.core.data.datasource.ThermalStatusDataSource
 import com.cloudorz.openmonitor.core.model.cpu.CpuClusterStatus
+import com.cloudorz.openmonitor.core.model.monitor.MonitorSnapshot
 import com.cloudorz.openmonitor.core.model.process.ProcessFilterMode
 import com.cloudorz.openmonitor.core.model.process.ProcessInfo
 import com.cloudorz.openmonitor.core.model.process.ThreadInfo
@@ -84,6 +93,13 @@ class FloatMonitorService : LifecycleService() {
 
         private const val CONTROL_PANEL_ID = "_control_panel"
         private const val CONTROL_PANEL_BACKDROP_ID = "_control_panel_backdrop"
+        // Transient, touch-through alert frame. "_" prefix keeps it out of
+        // the saved / "real window" sets like the other helper windows.
+        private const val ALERT_FLASH_ID = "_alert_flash"
+        private const val ALERT_FLASH_DURATION_MS = 1_800L
+        // Android 12+ blocks touches passing through another app's overlay
+        // whose window alpha exceeds 0.8; stay under it so games keep input.
+        private const val ALERT_FLASH_ALPHA = 0.75f
 
         // Live-notification (foreground app + temps) refresh cadence. Slower
         // than the overlay metrics loop on purpose: the shade is rarely
@@ -166,6 +182,9 @@ class FloatMonitorService : LifecycleService() {
     @Inject lateinit var monitorLauncher: com.cloudorz.openmonitor.core.data.ipc.MonitorLauncher
     @Inject lateinit var monitorDataSource: com.cloudorz.openmonitor.core.data.ipc.MonitorDataSource
     @Inject lateinit var refreshIntervalProvider: com.cloudorz.openmonitor.core.data.RefreshIntervalProvider
+    @Inject lateinit var alertSettingsRepository: AlertSettingsRepository
+    @Inject lateinit var thermalStatusDataSource: ThermalStatusDataSource
+    @Inject lateinit var cpuThrottleReader: CpuThrottleReader
 
     private lateinit var floatWindowManager: FloatWindowManager
     private var restoreJob: Job? = null
@@ -180,6 +199,15 @@ class FloatMonitorService : LifecycleService() {
 
     // Refreshes the FGS notification (foreground app title + temp line).
     private var notificationJob: Job? = null
+
+    // Thermal / battery alerts. Evaluated on the notification tick, i.e.
+    // only while this foreground service (monitoring) is alive — there is
+    // deliberately no separate always-on watcher.
+    private val alertEvaluator = AlertEvaluator()
+    private val alertNotifier by lazy { AlertNotifier(this) }
+    private var alertFlashJob: Job? = null
+    /** package → is a game; package categories don't change while we run. */
+    private val gamePackageCache = HashMap<String, Boolean>()
 
     /** One process-overlay row: an app (all its processes summed) or a native process. */
     @Immutable
@@ -837,14 +865,32 @@ class FloatMonitorService : LifecycleService() {
             var lastShown: Pair<String, String>? = null
             var lastWidgetPush = 0L
             while (isActive) {
+                var snapshot: MonitorSnapshot? = null
+                var fgPackage: String? = null
                 try {
-                    val content = buildLiveNotificationContent()
+                    fgPackage = resolveForegroundPackage()
+                    // Independent fetch because the metrics loop only runs
+                    // while LOAD/MINI/FPS overlays are up.
+                    val snap = aggregatedMonitorDataSource.collectSnapshot()
+                    snapshot = snap
+                    val content = buildLiveNotificationContent(snap, fgPackage)
                     if (content != lastShown) {
                         lastShown = content
                         notifyLiveNotification(content.first, content.second)
                     }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "notification refresh failed", e)
+                }
+                if (snapshot != null) {
+                    try {
+                        evaluateAlerts(snapshot, fgPackage)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "alert evaluation failed", e)
+                    }
                 }
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastWidgetPush >= WIDGET_UPDATE_INTERVAL_MS) {
@@ -868,20 +914,23 @@ class FloatMonitorService : LifecycleService() {
         }
     }
 
-    private suspend fun buildLiveNotificationContent(): Pair<String, String> {
-        // Foreground app via the cheap paths only (daemon focus cache, then
-        // UsageStats). getForegroundAppPid() would also pull the full process
-        // list, which is overkill for a notification title.
-        val fgPackage = monitorDataSource.latestForegroundFocus()?.first
+    /** Foreground app via the cheap paths only (daemon focus cache, then
+     *  UsageStats). getForegroundAppPid() would also pull the full process
+     *  list, which is overkill for a notification title / game check. */
+    private suspend fun resolveForegroundPackage(): String? =
+        monitorDataSource.latestForegroundFocus()?.first
             ?: withContext(Dispatchers.IO) { foregroundAppDataSource.getForegroundPackage() }
                 .takeIf { it.isNotEmpty() }
+
+    private suspend fun buildLiveNotificationContent(
+        snapshot: MonitorSnapshot,
+        fgPackage: String?,
+    ): Pair<String, String> {
         val title = fgPackage
             ?.let { pkg -> appInfoResolver.resolveLabel(pkg).ifEmpty { pkg } }
             ?: getString(R.string.float_channel_name)
 
-        // Same source + fallback chain as collectMetrics(); independent fetch
-        // because the metrics loop only runs while LOAD/MINI/FPS overlays are up.
-        val snapshot = aggregatedMonitorDataSource.collectSnapshot()
+        // Same source + fallback chain as collectMetrics().
         val batteryTemp = snapshot.batteryTempX10?.let { it / 10.0 }
             ?: batteryDataSource.getBatteryStatus().temperatureCelsius
         val text = getString(
@@ -890,6 +939,102 @@ class FloatMonitorService : LifecycleService() {
             batteryTemp.formatNotifTemp(),
         )
         return title to text
+    }
+
+    /**
+     * Feeds one sample into [alertEvaluator] and posts whatever fired.
+     * Daemon snapshot fields win; framework APIs (BatteryManager sticky
+     * broadcast, PowerManager thermal status / headroom, world-readable
+     * cpufreq nodes) fill the gaps, so BASIC mode is covered too. Sources a
+     * disabled rule would need are not queried.
+     */
+    private suspend fun evaluateAlerts(snapshot: MonitorSnapshot, fgPackage: String?) {
+        val config = alertSettingsRepository.config.value
+        if (!config.enabled) {
+            alertEvaluator.reset()
+            return
+        }
+        val wantsBattery = config.isRuleActive(AlertRuleType.BATTERY_TEMP) ||
+            config.isRuleActive(AlertRuleType.BATTERY_LOW)
+        val batteryFallback = if (wantsBattery && (snapshot.batteryTempX10 == null ||
+                snapshot.batteryCapacity == null || snapshot.batteryStatusCode == null)
+        ) {
+            batteryDataSource.getBatteryStatus()
+        } else {
+            null
+        }
+        val charging = snapshot.batteryStatusCode
+            ?.let { it == BatteryManager.BATTERY_STATUS_CHARGING || it == BatteryManager.BATTERY_STATUS_FULL }
+            ?: batteryFallback?.let { it.isCharging || it.isFull }
+        val gaming = config.isRuleActive(AlertRuleType.BATTERY_LOW) &&
+            (fgPackage?.let { isGamePackage(it) } == true ||
+                fpsRecordingManager.state.value !=
+                com.cloudorz.openmonitor.core.data.datasource.FpsRecordingState.IDLE)
+        val sample = AlertSample(
+            batteryTempC = snapshot.batteryTempX10?.let { it / 10.0 }
+                ?: batteryFallback?.temperatureCelsius,
+            cpuTempC = snapshot.cpuTempCelsius,
+            cpuCapPercent = if (config.isRuleActive(AlertRuleType.CPU_THROTTLED)) {
+                cpuThrottleReader.minCapPercent()
+            } else {
+                null
+            },
+            batteryLevel = snapshot.batteryCapacity ?: batteryFallback?.capacity?.takeIf { it >= 0 },
+            charging = charging,
+            gaming = gaming,
+            thermalStatus = if (config.isRuleActive(AlertRuleType.THERMAL_STATUS)) {
+                snapshot.thermalStatus ?: thermalStatusDataSource.currentStatus()
+            } else {
+                null
+            },
+            thermalHeadroom = if (config.isRuleActive(AlertRuleType.THERMAL_HEADROOM)) {
+                snapshot.thermalHeadroom ?: thermalStatusDataSource.headroom()
+            } else {
+                null
+            },
+        )
+        val fired = alertEvaluator.evaluate(config, sample, SystemClock.elapsedRealtime())
+        if (fired.isEmpty()) return
+        fired.forEach { alertNotifier.notify(it) }
+        if (config.overlayFlash) flashAlertOverlay()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun isGamePackage(pkg: String): Boolean = gamePackageCache.getOrPut(pkg) {
+        try {
+            val info = packageManager.getApplicationInfo(pkg, 0)
+            info.category == ApplicationInfo.CATEGORY_GAME ||
+                (info.flags and ApplicationInfo.FLAG_IS_GAME) != 0
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Pulses a red, touch-through frame over the screen for a moment. */
+    private fun flashAlertOverlay() {
+        if (!Settings.canDrawOverlays(this)) return
+        alertFlashJob?.cancel()
+        try {
+            floatWindowManager.addWindow(
+                id = ALERT_FLASH_ID,
+                width = WindowManager.LayoutParams.MATCH_PARENT,
+                height = WindowManager.LayoutParams.MATCH_PARENT,
+                x = 0,
+                y = 0,
+                draggable = false,
+                layoutInScreen = true,
+                alpha = ALERT_FLASH_ALPHA,
+            ) {
+                AlertFlashContent()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "alert flash overlay failed", e)
+            return
+        }
+        alertFlashJob = lifecycleScope.launch {
+            delay(ALERT_FLASH_DURATION_MS)
+            floatWindowManager.removeWindow(ALERT_FLASH_ID)
+        }
     }
 
     private fun Double?.formatNotifTemp(): String =
@@ -1419,6 +1564,7 @@ class FloatMonitorService : LifecycleService() {
         manager.deleteNotificationChannel("float_monitor_fg")
         manager.deleteNotificationChannel("battery_recording")
         manager.deleteNotificationChannel("monitor_alerts")
+        alertNotifier.createChannel()
 
         // 用户可见渠道 (IMPORTANCE_LOW) — 无弹窗/声音/振动
         manager.createNotificationChannel(
