@@ -23,18 +23,16 @@ object DatabaseModule {
             context,
             MonitorDatabase::class.java,
             "cloud_monitor.db",
-        ).addMigrations(
-            MonitorDatabase.MIGRATION_5_6,
-            MonitorDatabase.MIGRATION_6_7,
-            MonitorDatabase.MIGRATION_7_8,
-            MonitorDatabase.MIGRATION_8_9,
-            MonitorDatabase.MIGRATION_9_10,
-            MonitorDatabase.MIGRATION_10_11,
-            MonitorDatabase.MIGRATION_11_12,
-            MonitorDatabase.MIGRATION_12_13,
-            MonitorDatabase.MIGRATION_13_14,
-        )
-            .fallbackToDestructiveMigration(dropAllTables = true)
+        ).addMigrations(*MonitorDatabase.ALL_MIGRATIONS)
+            // Only the pre-migration schemas (v1–v4) are wiped; a missing
+            // step from v5 on is a bug and must crash rather than silently
+            // drop the user's FPS / power history.
+            .fallbackToDestructiveMigrationFrom(
+                true,
+                *MonitorDatabase.DESTRUCTIVE_FROM_VERSIONS,
+            )
+            // Sideloading an older build can't read a newer schema anyway.
+            .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
             .build()
     }
 

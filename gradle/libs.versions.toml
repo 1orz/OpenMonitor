@@ -19,6 +19,8 @@ coreKtx = "1.19.0"
 appcompat = "1.7.1"
 junit = "4.13.2"
 mockk = "1.14.11"
+robolectric = "4.16"
+androidxTestCore = "1.7.0"
 vico = "3.2.3"
 materialKolor = "4.1.1"
 zxing = "3.5.4"
@@ -74,6 +76,7 @@ hilt-navigation-compose = { module = "androidx.hilt:hilt-navigation-compose", ve
 room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
 room-ktx = { module = "androidx.room:room-ktx", version.ref = "room" }
 room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
+room-testing = { module = "androidx.room:room-testing", version.ref = "room" }
 
 # libsu (Root)
 libsu-core = { module = "com.github.topjohnwu.libsu:core", version.ref = "libsu" }
@@ -115,6 +118,8 @@ cbor = { module = "co.nstant.in:cbor", version.ref = "cbor" }
 junit = { module = "junit:junit", version.ref = "junit" }
 coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 mockk = { module = "io.mockk:mockk", version.ref = "mockk" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
+androidx-test-core = { module = "androidx.test:core", version.ref = "androidxTestCore" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

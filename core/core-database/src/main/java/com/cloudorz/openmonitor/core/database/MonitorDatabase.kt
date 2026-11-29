@@ -127,5 +127,27 @@ abstract class MonitorDatabase : RoomDatabase() {
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_battery_records_packageName ON battery_records (packageName)")
             }
         }
+
+        /**
+         * Schema versions with no migration path: v1–v4 predate the first
+         * hand-written migration (v1–v2 also shipped under the old
+         * `com.cloudorz.monitor` package). Only these may be wiped on
+         * upgrade; any other missing migration must fail loudly instead of
+         * silently dropping FPS / power history.
+         */
+        val DESTRUCTIVE_FROM_VERSIONS = intArrayOf(1, 2, 3, 4)
+
+        /** Every migration, oldest first. Declared last so the vals above are initialised. */
+        val ALL_MIGRATIONS: Array<Migration> = arrayOf(
+            MIGRATION_5_6,
+            MIGRATION_6_7,
+            MIGRATION_7_8,
+            MIGRATION_8_9,
+            MIGRATION_9_10,
+            MIGRATION_10_11,
+            MIGRATION_11_12,
+            MIGRATION_12_13,
+            MIGRATION_13_14,
+        )
     }
 }

@@ -23,6 +23,19 @@ android {
         warningsAsErrors = true
         lintConfig = file("${rootDir}/lint.xml")
     }
+
+    // MigrationTestHelper reads `<db class>/<version>.json` from the test
+    // context's assets; Robolectric only sees merged assets when Android
+    // resources are included in unit tests.
+    sourceSets {
+        getByName("test") {
+            assets.directories.add("$projectDir/schemas")
+        }
+    }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
 }
 
 room {
@@ -41,4 +54,9 @@ dependencies {
 
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.room.testing)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
 }
