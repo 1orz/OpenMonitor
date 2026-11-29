@@ -45,14 +45,14 @@ pub const MSG_SET_EVENT_REPORT: u16 = 0x0002;
 /// Subscribe to indication streams. Phase 2B.
 pub const MSG_INDICATION_REGISTER: u16 = 0x0003;
 
-/// `NAS_GET_SUB_BAND_INFO` etc. — kept TBD.
+// `NAS_GET_SUB_BAND_INFO` etc. — kept TBD.
 
 /// Indication: signal info push (TLV layout matches GET_SIGNAL_INFO).
 pub const MSG_IND_SIG_INFO: u16 = 0x0051;
 
-/// `NAS_GET_TX_RX_INFO` — needed if calls go through this module.
-/// (We export this constant from `qmi-fields-v3.md` §2.1.10 for
-/// downstream session methods — value matches what we already have.)
+// `NAS_GET_TX_RX_INFO` — needed if calls go through this module.
+// (We export this constant from `qmi-fields-v3.md` §2.1.10 for
+// downstream session methods — value matches what we already have.)
 
 /// Indication: serving system change.
 pub const MSG_IND_SERVING_SYSTEM: u16 = 0x0024;
