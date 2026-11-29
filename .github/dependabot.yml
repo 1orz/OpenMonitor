@@ -7,7 +7,9 @@ updates:
       interval: "weekly"
     labels:
       - "dependencies"
-    open-pull-requests-limit: 10
+    groups:
+      gradle:
+        patterns: [ "*" ]
 
   # GitHub Actions
   - package-ecosystem: "github-actions"
@@ -17,6 +19,9 @@ updates:
     labels:
       - "dependencies"
       - "ci"
+    groups:
+      github-actions:
+        patterns: [ "*" ]
 
   # Rust (daemon-rust)
   - package-ecosystem: "cargo"
@@ -26,3 +31,6 @@ updates:
     labels:
       - "dependencies"
       - "daemon"
+    groups:
+      cargo:
+        patterns: [ "*" ]

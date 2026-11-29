@@ -113,7 +113,7 @@ class DaemonSignalingMapperTest {
         assertEquals(Rat.LTE, msg.rat)
         assertEquals(Direction.DOWNLINK, msg.direction)
         assertEquals(RrcChannel.NAS, msg.channel)
-        assertEquals("Attach accept", msg.messageName)
+        assertEquals("[EMM] Attach accept", msg.messageName)
         assertEquals("27 0B", msg.pduHex)
     }
 
@@ -140,7 +140,7 @@ class DaemonSignalingMapperTest {
         assertEquals(Rat.NR5G, msg.rat)
         assertEquals(Direction.UPLINK, msg.direction)
         assertEquals(RrcChannel.NAS, msg.channel)
-        assertEquals("Registration request", msg.messageName)
+        assertEquals("[5GMM] Registration request", msg.messageName)
     }
 
     @Test
