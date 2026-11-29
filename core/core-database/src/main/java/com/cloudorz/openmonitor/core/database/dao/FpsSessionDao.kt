@@ -6,6 +6,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 import com.cloudorz.openmonitor.core.database.entity.FpsFrameDataEntity
 import com.cloudorz.openmonitor.core.database.entity.FpsSessionEntity
+import com.cloudorz.openmonitor.core.database.entity.FpsSessionEventEntity
 import com.cloudorz.openmonitor.core.database.entity.FpsThreadSampleEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -68,4 +69,13 @@ interface FpsSessionDao {
 
     @Query("SELECT * FROM fps_thread_samples WHERE sessionId = :sessionId ORDER BY timestamp ASC")
     suspend fun getThreadSamplesBySession(sessionId: Long): List<FpsThreadSampleEntity>
+
+    @Insert
+    suspend fun insertSessionEvent(entity: FpsSessionEventEntity)
+
+    @Query("SELECT * FROM fps_session_events WHERE sessionId = :sessionId ORDER BY timestamp ASC, id ASC")
+    fun getSessionEvents(sessionId: Long): Flow<List<FpsSessionEventEntity>>
+
+    @Query("SELECT * FROM fps_session_events WHERE sessionId = :sessionId ORDER BY timestamp ASC, id ASC")
+    suspend fun getSessionEventsOnce(sessionId: Long): List<FpsSessionEventEntity>
 }

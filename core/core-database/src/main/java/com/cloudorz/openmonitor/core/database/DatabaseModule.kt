@@ -33,6 +33,7 @@ object DatabaseModule {
             MonitorDatabase.MIGRATION_11_12,
             MonitorDatabase.MIGRATION_12_13,
             MonitorDatabase.MIGRATION_13_14,
+            MonitorDatabase.MIGRATION_14_15,
         )
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
