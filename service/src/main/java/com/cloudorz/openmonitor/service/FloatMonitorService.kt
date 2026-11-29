@@ -30,6 +30,10 @@ import com.cloudorz.openmonitor.core.data.datasource.GpuDataSource
 import com.cloudorz.openmonitor.core.data.datasource.AppInfoResolver
 import com.cloudorz.openmonitor.core.data.datasource.ForegroundAppDataSource
 import com.cloudorz.openmonitor.core.data.datasource.ThermalDataSource
+import com.cloudorz.openmonitor.core.data.floatpreset.FloatPreset
+import com.cloudorz.openmonitor.core.data.floatpreset.FloatPresetAutoSwitcher
+import com.cloudorz.openmonitor.core.data.floatpreset.FloatPresetConfig
+import com.cloudorz.openmonitor.core.data.floatpreset.FloatPresetStore
 import com.cloudorz.openmonitor.core.model.cpu.CpuClusterStatus
 import com.cloudorz.openmonitor.core.model.process.ProcessFilterMode
 import com.cloudorz.openmonitor.core.model.process.ProcessInfo
@@ -69,7 +73,9 @@ class FloatMonitorService : LifecycleService() {
         const val ACTION_ADD_MONITOR = "com.cloudorz.openmonitor.service.FLOAT_ADD"
         const val ACTION_REMOVE_MONITOR = "com.cloudorz.openmonitor.service.FLOAT_REMOVE"
         const val ACTION_SHOW_PANEL = "com.cloudorz.openmonitor.service.FLOAT_SHOW_PANEL"
+        const val ACTION_APPLY_PRESET = "com.cloudorz.openmonitor.service.FLOAT_APPLY_PRESET"
         const val EXTRA_MONITOR_TYPE = "monitor_type"
+        const val EXTRA_PRESET_ID = "preset_id"
 
         const val TYPE_LOAD = "LOAD_MONITOR"
         const val TYPE_MINI = "MINI_MONITOR"
@@ -96,6 +102,13 @@ class FloatMonitorService : LifecycleService() {
         private const val WIDGET_PROVIDER_CLASS = "com.cloudorz.openmonitor.widget.MonitorWidgetProvider"
         private const val WIDGET_ACTION_REFRESH = "com.cloudorz.openmonitor.WIDGET_REFRESH"
         private const val WIDGET_UPDATE_INTERVAL_MS = 10_000L
+
+        // Per-app preset auto-switch: foreground poll cadence while enabled,
+        // and the idle re-check cadence while disabled / nothing is mapped.
+        // The switcher itself debounces (FloatPresetAutoSwitcher.DEFAULT_DEBOUNCE_MS).
+        private const val AUTO_SWITCH_POLL_MS = 1_000L
+        private const val AUTO_SWITCH_IDLE_MS = 3_000L
+        private const val AUTO_SWITCH_BASELINE_ID = "_auto_switch_baseline"
 
         private const val PREFS_NAME = "monitor_settings"
         private const val KEY_ENABLED_MONITORS = "enabled_monitors"
@@ -147,6 +160,13 @@ class FloatMonitorService : LifecycleService() {
                 putExtra(EXTRA_MONITOR_TYPE, monitorType)
             }
 
+        /** Apply a saved preset (see FloatPresetStore). Send via startForegroundService(). */
+        fun applyPresetIntent(context: Context, presetId: String): Intent =
+            Intent(context, FloatMonitorService::class.java).apply {
+                action = ACTION_APPLY_PRESET
+                putExtra(EXTRA_PRESET_ID, presetId)
+            }
+
     }
 
     @Inject lateinit var cpuDataSource: CpuDataSource
@@ -166,6 +186,7 @@ class FloatMonitorService : LifecycleService() {
     @Inject lateinit var monitorLauncher: com.cloudorz.openmonitor.core.data.ipc.MonitorLauncher
     @Inject lateinit var monitorDataSource: com.cloudorz.openmonitor.core.data.ipc.MonitorDataSource
     @Inject lateinit var refreshIntervalProvider: com.cloudorz.openmonitor.core.data.RefreshIntervalProvider
+    @Inject lateinit var floatPresetStore: FloatPresetStore
 
     private lateinit var floatWindowManager: FloatWindowManager
     private var restoreJob: Job? = null
@@ -180,6 +201,17 @@ class FloatMonitorService : LifecycleService() {
 
     // Refreshes the FGS notification (foreground app title + temp line).
     private var notificationJob: Job? = null
+
+    /** True once [startFloatService] ran in this instance (overlay state loaded). */
+    private var floatStarted = false
+    // Per-app preset auto-switch: polling loop, its debounce state machine,
+    // and the layout captured before the first automatic switch (restored on
+    // leaving the mapped app unless a default preset is configured).
+    private var autoSwitchJob: Job? = null
+    private val autoSwitcher by lazy {
+        FloatPresetAutoSwitcher(ignoredPackages = setOf(packageName, "com.android.systemui"))
+    }
+    private var autoSwitchBaseline: FloatPreset? = null
 
     /** One process-overlay row: an app (all its processes summed) or a native process. */
     @Immutable
@@ -711,6 +743,19 @@ class FloatMonitorService : LifecycleService() {
             ACTION_SHOW_PANEL -> {
                 showControlPanel()
             }
+            ACTION_APPLY_PRESET -> {
+                val id = intent.getStringExtra(EXTRA_PRESET_ID) ?: return START_STICKY
+                val preset = floatPresetStore.config.value.preset(id)
+                if (preset == null) {
+                    // Deleted in the meantime; don't sit in the foreground with nothing to show.
+                    if (!floatStarted) stopWithoutClearingState()
+                    return START_STICKY
+                }
+                // A hand-picked preset wins over auto-switch: no revert when the current app is left.
+                autoSwitcher.onManualOverride()
+                autoSwitchBaseline = null
+                applyPreset(preset)
+            }
         }
 
         return START_STICKY
@@ -765,8 +810,10 @@ class FloatMonitorService : LifecycleService() {
         floatAlphaNormal.value = prefs.getFloat(KEY_FLOAT_ALPHA_NORMAL, DEFAULT_FLOAT_ALPHA_NORMAL)
         floatAlphaPinned.value = prefs.getFloat(KEY_FLOAT_ALPHA_PINNED, DEFAULT_FLOAT_ALPHA_PINNED)
         prefs.edit { putBoolean(KEY_SERVICE_ACTIVE, true) }
+        floatStarted = true
 
         registerConfigCallbackOnce()
+        ensureAutoSwitchJob()
 
         // Foreground promotion already happened at the top of onStartCommand.
         // Battery archival moved to the Rust daemon (`om-batt` thread) so
@@ -798,6 +845,8 @@ class FloatMonitorService : LifecycleService() {
      *  KEY_ENABLED_MONITORS, so a later ACTION_START / boot can still restore. */
     private fun stopWithoutClearingState() {
         restoreJob?.cancel()
+        autoSwitchJob?.cancel()
+        autoSwitchJob = null
         notificationJob?.cancel()
         notificationJob = null
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -931,6 +980,8 @@ class FloatMonitorService : LifecycleService() {
         metricsJob = null
         notificationJob?.cancel()
         notificationJob = null
+        autoSwitchJob?.cancel()
+        autoSwitchJob = null
         dataCollectionJobs.values.forEach { it.cancel() }
         dataCollectionJobs.clear()
         floatWindowManager.removeAllWindows()
@@ -1099,6 +1150,89 @@ class FloatMonitorService : LifecycleService() {
         val panelOpen = floatWindowManager.isWindowActive(CONTROL_PANEL_ID)
         if (!hasRealWindow && !panelOpen) {
             stopFloatService()
+        }
+    }
+
+    /**
+     * Make the overlay match [preset]: persist it (alpha / mini placement reach
+     * live windows through the preference listener), then add and remove
+     * windows and move the already-open ones. Before [startFloatService] has
+     * run, starting it restores exactly the persisted set instead.
+     */
+    private fun applyPreset(preset: FloatPreset) {
+        if (preset.monitors.isEmpty()) return
+        floatPresetStore.writeToSettings(preset)
+        if (!floatStarted) {
+            startFloatService()
+            return
+        }
+        val desired = preset.monitors
+        val active = floatWindowManager.getActiveWindowIds().filterTo(HashSet()) { !it.startsWith("_") }
+        // Add before removing: removeMonitor() stops the service once no
+        // window is left, which must not happen halfway through a swap.
+        // New windows open at the positions just written by writeToSettings().
+        for (type in desired - active) addMonitor(type)
+        for (type in active - desired) removeMonitor(type)
+        for ((type, pos) in preset.positions) {
+            if (type in active && type in desired) {
+                floatWindowManager.updateWindowPositionBounded(type, pos.x, pos.y)
+                floatWindowManager.saveWindowPosition(type)
+            }
+        }
+        floatWindowManager.alignCompanions()
+        updateActiveMonitorIds()
+    }
+
+    private fun ensureAutoSwitchJob() {
+        if (autoSwitchJob?.isActive == true) return
+        autoSwitchJob = lifecycleScope.launch {
+            while (isActive) {
+                val cfg = floatPresetStore.config.value
+                if (!cfg.autoSwitchEnabled || cfg.appMappings.isEmpty()) {
+                    performAutoSwitch(autoSwitcher.onDisabled(), cfg)
+                    delay(AUTO_SWITCH_IDLE_MS)
+                    continue
+                }
+                val pkg = try {
+                    currentForegroundPackage()
+                } catch (e: Exception) {
+                    Log.d(TAG, "auto-switch foreground lookup failed", e)
+                    null
+                }
+                val action = autoSwitcher.onForegroundSample(
+                    pkg, SystemClock.elapsedRealtime(), cfg.appMappings, cfg.presetIds,
+                )
+                performAutoSwitch(action, cfg)
+                delay(AUTO_SWITCH_POLL_MS)
+            }
+        }
+    }
+
+    /** Cheap foreground lookup: daemon focus cache, then UsageStats (same chain as the notification). */
+    private suspend fun currentForegroundPackage(): String? =
+        monitorDataSource.latestForegroundFocus()?.first
+            ?: withContext(Dispatchers.IO) { foregroundAppDataSource.getForegroundPackage() }
+                .takeIf { it.isNotEmpty() }
+
+    private fun performAutoSwitch(action: FloatPresetAutoSwitcher.Action, cfg: FloatPresetConfig) {
+        when (action) {
+            FloatPresetAutoSwitcher.Action.None -> Unit
+            is FloatPresetAutoSwitcher.Action.Apply -> {
+                val preset = cfg.preset(action.presetId) ?: return
+                if (action.captureBaseline) {
+                    autoSwitchBaseline = floatPresetStore.captureCurrent(AUTO_SWITCH_BASELINE_ID)
+                }
+                Log.i(TAG, "auto-switch: applying preset ${action.presetId}")
+                applyPreset(preset)
+            }
+            FloatPresetAutoSwitcher.Action.Revert -> {
+                val target = cfg.preset(cfg.defaultPresetId) ?: autoSwitchBaseline
+                autoSwitchBaseline = null
+                if (target != null) {
+                    Log.i(TAG, "auto-switch: reverting to ${target.id}")
+                    applyPreset(target)
+                }
+            }
         }
     }
 
