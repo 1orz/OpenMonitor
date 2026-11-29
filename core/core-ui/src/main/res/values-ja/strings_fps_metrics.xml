@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fps_stat_smoothness_at_least">≥%1$s FPS</string>
+    <string name="fps_stat_per_10min">%1$s /10分</string>
+    <string name="fps_stat_jank_per_hour">ジャンク/時</string>
+    <string name="fps_stat_big_jank_per_hour">重度ジャンク/時</string>
+    <string name="fps_stat_stutter">スタッター率</string>
+    <string name="fps_stat_stutter_unit">ジャンク時間比</string>
+    <string name="fps_stat_target_fps">目標FPS</string>
+    <string name="fps_stat_fps_per_watt">FPS/W</string>
+    <string name="fps_stat_frames_analyzed">フレーム数</string>
+    <string name="fps_stat_frame_time_based">フレーム時間基準</string>
+    <string name="fps_metrics_definition">ジャンク：フレーム時間が直前3フレーム平均の2倍超かつ 83.3 ms（映画2フレーム）超。重度ジャンク：同条件で 125 ms（映画3フレーム）超。重度ジャンクはジャンクにも含まれます。スタッター率 = ジャンクフレームが占めるフレーム時間の割合。スムーズ = 目標FPSの0.75倍以上。500 ms を超えるフレームは取得されないため（アプリのアイドルと区別できない）、そのようなフリーズは集計されません。</string>
+    <string name="fps_metrics_counter_source">この記録にはフレーム単位のデータがありません。ジャンク数はデーモンのライブカウンターによるもので、スタッター率は利用できません。</string>
+</resources>

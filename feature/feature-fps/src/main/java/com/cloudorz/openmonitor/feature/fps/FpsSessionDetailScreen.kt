@@ -19,6 +19,10 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import com.cloudorz.openmonitor.core.data.datasource.appInfoResolver
+import com.cloudorz.openmonitor.core.data.fps.FpsMetricsSample
+import com.cloudorz.openmonitor.core.data.fps.FpsSessionMetrics
+import com.cloudorz.openmonitor.core.data.fps.FpsSessionMetricsResult
+import com.cloudorz.openmonitor.core.data.fps.JankSource
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -72,6 +76,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -137,9 +142,10 @@ import java.util.Locale
 import android.content.Context
 import androidx.core.content.edit
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val FpsColor = Color(0xFF42A5F5)
 private val TempColor = Color(0xFFFF7043)
@@ -437,6 +443,12 @@ private fun FpsSessionDetailContent(
         return
     }
 
+    // Session metrics walk every stored frame (hundreds of thousands for a long
+    // session): compute once, off the main thread, and share with both cards.
+    val fpsStats by produceState<FpsStats?>(null, records) {
+        value = withContext(Dispatchers.Default) { computeFpsStats(records) }
+    }
+
     var chartsReady by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         delay(400)
@@ -454,8 +466,10 @@ private fun FpsSessionDetailContent(
         ) {
             state.deviceInfo?.let { DeviceInfoCard(it) }
             if (session != null) SessionHeaderCard(session, dateFormat)
-            PerformanceScoreCard(records)
-            StatsGridCard(records)
+            fpsStats?.let { stats ->
+                PerformanceScoreCard(records, stats)
+                StatsGridCard(stats)
+            }
             AppSwitchTimeline(records)
             if (sectionVisibility[ChartSection.FPS_TEMP] != false) {
                 if (chartsReady) FpsTempChart(records, onFullscreen = { onFullscreenChart(ChartSection.FPS_TEMP.name) }) else ChartSkeleton()
@@ -647,34 +661,31 @@ private data class FpsStats(
     val fivePercentLow: Double = 0.0, val onePercentLow: Double = 0.0,
     val avgTemp: Double = 0.0, val maxTemp: Double = 0.0,
     val avgPower: Double = 0.0, val maxPower: Double = 0.0,
+    /** Full session metrics (jank / stutter / target FPS / frame-time lows). */
+    val metrics: FpsSessionMetricsResult = FpsSessionMetricsResult(),
+)
+
+private fun FpsFrameRecord.toMetricsSample() = FpsMetricsSample(
+    timestampMs = timestamp,
+    fps = fps,
+    jankCount = jankCount,
+    bigJankCount = bigJankCount,
+    frameTimesMs = frameTimesMs,
+    powerW = displayPowerW,
+    packageName = packageName,
 )
 
 private fun computeFpsStats(records: List<FpsFrameRecord>): FpsStats {
     if (records.isEmpty()) return FpsStats()
-    val fpsList = records.map { it.fps }
-    val avgFps = fpsList.average()
-    val maxFps = fpsList.max()
-    val minFps = fpsList.min()
-    val stdDev = if (fpsList.size > 1)
-        sqrt(fpsList.sumOf { d -> (d - avgFps) * (d - avgFps) } / fpsList.size) else 0.0
-    val cv = if (avgFps > 0) stdDev / avgFps * 100.0 else 0.0
-    val smoothness = fpsList.count { it >= 45.0 } * 100.0 / fpsList.size
-    val fivePercentLow = if (fpsList.size >= 20)
-        fpsList.sorted().take((fpsList.size * 0.05).toInt().coerceAtLeast(1)).average()
-    else fpsList.min()
-    val onePercentLow = when {
-        fpsList.size >= 100 -> fpsList.sorted().take((fpsList.size * 0.01).toInt().coerceAtLeast(1)).average()
-        fpsList.size >= 20  -> fpsList.sorted().first()
-        else                -> fpsList.min()
-    }
+    val m = FpsSessionMetrics.compute(records.map { it.toMetricsSample() })
     val validTemps = records.map { it.batteryTemp }.filter { it > 0.0 }
     val avgTemp = if (validTemps.isNotEmpty()) validTemps.average() else 0.0
     val maxTemp = validTemps.maxOrNull() ?: 0.0
-    val powers = records.map { kotlin.math.abs(it.displayPowerW) }.filter { it > 0.0 }
-    val avgPower = if (powers.isNotEmpty()) powers.average() else 0.0
-    val maxPower = powers.maxOrNull() ?: 0.0
-    return FpsStats(avgFps, maxFps, minFps, stdDev, cv, smoothness,
-                    fivePercentLow, onePercentLow, avgTemp, maxTemp, avgPower, maxPower)
+    // The score keeps the per-window lows it was calibrated against; the stats
+    // grid shows the frame-time based lows from `metrics` when available.
+    return FpsStats(m.avgFps, m.maxFps, m.minFps, m.stdDev, m.cv, m.smoothness,
+                    m.windowFivePercentLowFps, m.windowOnePercentLowFps, avgTemp, maxTemp,
+                    m.avgPowerW, m.maxPowerW, m)
 }
 
 private fun computeScore(stats: FpsStats): Int {
@@ -712,7 +723,7 @@ private fun gradeColor(grade: String): Color = when (grade) {
 }
 
 @Composable
-private fun PerformanceScoreCard(records: List<FpsFrameRecord>) {
+private fun PerformanceScoreCard(records: List<FpsFrameRecord>, stats: FpsStats) {
     val view = LocalView.current
     var showBetaInfo by remember { mutableStateOf(false) }
     if (showBetaInfo) {
@@ -727,7 +738,6 @@ private fun PerformanceScoreCard(records: List<FpsFrameRecord>) {
             },
         )
     }
-    val stats = remember(records) { computeFpsStats(records) }
     val score = remember(stats) { computeScore(stats) }
     val grade = scoreGrade(score)
     val color = gradeColor(grade)
@@ -869,8 +879,8 @@ private fun ScoreDetailRow(label: String, subScore: Int, weight: Int) {
 // ---- Stats Grid ----
 
 @Composable
-private fun StatsGridCard(records: List<FpsFrameRecord>) {
-    val stats = remember(records) { computeFpsStats(records) }
+private fun StatsGridCard(stats: FpsStats) {
+    val m = stats.metrics
 
     Card(
         Modifier.fillMaxWidth(),
@@ -883,9 +893,17 @@ private fun StatsGridCard(records: List<FpsFrameRecord>) {
             // Row 1: core FPS
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 StatCell(stringResource(R.string.fps_stat_avg), "%.1f".format(stats.avgFps), "FPS", fpsStatColor(stats.avgFps), Modifier.weight(1f), isHighlight = true)
-                StatCell(stringResource(R.string.fps_stat_one_percent_low), "%.1f".format(stats.onePercentLow), "FPS", fpsStatColor(stats.onePercentLow), Modifier.weight(1f))
-                StatCell(stringResource(R.string.fps_stat_low), "%.1f".format(stats.fivePercentLow), "FPS", fpsStatColor(stats.fivePercentLow), Modifier.weight(1f))
-                StatCell(stringResource(R.string.fps_stat_smoothness), "%.1f%%".format(stats.smoothness), stringResource(R.string.fps_stat_smoothness_unit), smoothnessColor(stats.smoothness), Modifier.weight(1f))
+                // Frame-time based lows when the recording kept per-frame data.
+                val lowUnit = if (m.lowFromFrames) stringResource(R.string.fps_stat_frame_time_based) else "FPS"
+                StatCell(stringResource(R.string.fps_stat_one_percent_low), "%.1f".format(m.onePercentLowFps), lowUnit, fpsStatColor(m.onePercentLowFps), Modifier.weight(1f))
+                StatCell(stringResource(R.string.fps_stat_low), "%.1f".format(m.fivePercentLowFps), lowUnit, fpsStatColor(m.fivePercentLowFps), Modifier.weight(1f))
+                StatCell(
+                    stringResource(R.string.fps_stat_smoothness_at_least, formatFpsThreshold(m.smoothThresholdFps)),
+                    "%.1f%%".format(stats.smoothness),
+                    stringResource(R.string.fps_stat_smoothness_unit),
+                    smoothnessColor(stats.smoothness),
+                    Modifier.weight(1f),
+                )
             }
             // Row 2: stability
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -925,9 +943,96 @@ private fun StatsGridCard(records: List<FpsFrameRecord>) {
                     Modifier.weight(1f),
                 )
             }
+            JankStatsRows(m)
         }
     }
 }
+
+@Composable
+private fun JankStatsRows(m: FpsSessionMetricsResult) {
+    val hasJank = m.jankSource != JankSource.NONE
+    val neutral = MaterialTheme.colorScheme.onSurfaceVariant
+    val absent = MaterialTheme.colorScheme.outline
+    val jankLabel = stringResource(R.string.fps_series_jank)
+    val bigJankLabel = stringResource(R.string.fps_series_big_jank)
+    // Row 4: jank counts and normalised rates (PerfDog definitions)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        StatCell(
+            jankLabel,
+            if (hasJank) m.jankCount.toString() else "--",
+            if (hasJank) stringResource(R.string.fps_stat_per_10min, "%.1f".format(m.jankPer10Min)) else "",
+            if (hasJank) neutral else absent,
+            Modifier.weight(1f),
+        )
+        StatCell(
+            bigJankLabel,
+            if (hasJank) m.bigJankCount.toString() else "--",
+            if (hasJank) stringResource(R.string.fps_stat_per_10min, "%.1f".format(m.bigJankPer10Min)) else "",
+            if (hasJank) neutral else absent,
+            Modifier.weight(1f),
+        )
+        StatCell(
+            stringResource(R.string.fps_stat_jank_per_hour),
+            if (hasJank) "%.1f".format(m.jankPerHour) else "--",
+            "",
+            if (hasJank) neutral else absent,
+            Modifier.weight(1f),
+        )
+        StatCell(
+            stringResource(R.string.fps_stat_big_jank_per_hour),
+            if (hasJank) "%.1f".format(m.bigJankPerHour) else "--",
+            "",
+            if (hasJank) neutral else absent,
+            Modifier.weight(1f),
+        )
+    }
+    // Row 5: stutter, target, efficiency
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        val stutter = m.stutterPct
+        StatCell(
+            stringResource(R.string.fps_stat_stutter),
+            if (stutter != null) "%.2f%%".format(stutter) else "--",
+            if (stutter != null) stringResource(R.string.fps_stat_stutter_unit) else "",
+            if (stutter != null) neutral else absent,
+            Modifier.weight(1f),
+        )
+        StatCell(
+            stringResource(R.string.fps_stat_target_fps),
+            if (m.targetFps > 0) m.targetFps.toString() else "--",
+            if (m.targetFps > 0) "FPS" else "",
+            if (m.targetFps > 0) neutral else absent,
+            Modifier.weight(1f),
+        )
+        val fpw = m.fpsPerWatt
+        StatCell(
+            stringResource(R.string.fps_stat_fps_per_watt),
+            if (fpw != null) "%.1f".format(fpw) else "--",
+            if (fpw != null) stringResource(R.string.fps_stat_average) else "",
+            if (fpw != null) PowerColor else absent,
+            Modifier.weight(1f),
+        )
+        StatCell(
+            stringResource(R.string.fps_stat_frames_analyzed),
+            if (m.frameCount > 0) m.frameCount.toString() else "--",
+            "",
+            if (m.frameCount > 0) neutral else absent,
+            Modifier.weight(1f),
+        )
+    }
+    Text(
+        stringResource(
+            if (m.jankSource == JankSource.COUNTER) R.string.fps_metrics_counter_source
+            else R.string.fps_metrics_definition,
+        ),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.outline,
+        fontSize = 9.sp,
+    )
+}
+
+/** "45" for whole thresholds, "67.5" otherwise. */
+private fun formatFpsThreshold(fps: Double): String =
+    if (fps == kotlin.math.floor(fps)) fps.toInt().toString() else "%.1f".format(fps)
 
 @Composable
 private fun StatCell(

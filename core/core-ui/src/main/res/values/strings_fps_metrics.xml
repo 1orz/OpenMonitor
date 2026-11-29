@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FPS session statistics: PerfDog-style jank / stutter metrics, target-relative
+     smoothness and efficiency. -->
+<resources>
+    <string name="fps_stat_smoothness_at_least">≥%1$s FPS</string>
+    <string name="fps_stat_per_10min">%1$s /10min</string>
+    <string name="fps_stat_jank_per_hour">Jank/h</string>
+    <string name="fps_stat_big_jank_per_hour">BigJank/h</string>
+    <string name="fps_stat_stutter">Stutter</string>
+    <string name="fps_stat_stutter_unit">time in jank</string>
+    <string name="fps_stat_target_fps">Target</string>
+    <string name="fps_stat_fps_per_watt">FPS/W</string>
+    <string name="fps_stat_frames_analyzed">Frames</string>
+    <string name="fps_stat_frame_time_based">by frame time</string>
+    <string name="fps_metrics_definition">Jank: frame time &gt; 2× the average of the previous 3 frames and &gt; 83.3 ms (2 film frames); BigJank: the same but &gt; 125 ms (3 film frames). BigJank also counts as Jank. Stutter = share of frame time spent in jank frames. Smooth = at least 0.75 × the target FPS. Frames longer than 500 ms are not captured (indistinguishable from an idle app), so such freezes are not counted.</string>
+    <string name="fps_metrics_counter_source">This recording has no per-frame data: jank counts come from the live daemon counters and stutter is unavailable.</string>
+</resources>
