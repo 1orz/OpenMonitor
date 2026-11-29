@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="basic_estimated">推定</string>
+    <string name="basic_estimated_suffix">%1$s（推定）</string>
+    <string name="basic_load_freq_ratio">負荷≈周波数比（Root なし）</string>
+
+    <string name="basic_thermal_status">サーマル状態</string>
+    <string name="basic_thermal_headroom">サーマル余裕</string>
+    <string name="basic_thermal_headroom_hint">100% で重度スロットリングの閾値。温度ではありません</string>
+    <string name="basic_thermal_level_none">なし</string>
+    <string name="basic_thermal_level_light">軽度</string>
+    <string name="basic_thermal_level_moderate">中程度</string>
+    <string name="basic_thermal_level_severe">重度</string>
+    <string name="basic_thermal_level_critical">危険</string>
+    <string name="basic_thermal_level_emergency">緊急</string>
+    <string name="basic_thermal_level_shutdown">シャットダウン</string>
+    <string name="basic_thermal_level_unknown">不明</string>
+
+    <string name="basic_usage_access_title">使用状況へのアクセスが必要です</string>
+    <string name="basic_usage_access_desc">Root なしの場合、OpenMonitor は Android の使用状況アクセスでフォアグラウンドアプリを取得します。アプリ別の電池使用量やセッションの表示に必要です。</string>
+    <string name="basic_usage_access_action">許可する</string>
+
+    <string name="basic_fps_title">ディスプレイ（Root 不要）</string>
+    <string name="basic_fps_explain">他アプリの実際のフレームレートには Root / Shizuku が必要です（SurfaceFlinger は shell / system のみ利用可能）。ここに表示されるのはパネルのリフレッシュレートで、アプリの描画 FPS ではありません。</string>
+    <string name="basic_fps_panel_refresh">パネルのリフレッシュレート</string>
+    <string name="basic_fps_max_refresh">最大リフレッシュレート</string>
+    <string name="basic_fps_foreground">フォアグラウンドアプリ</string>
+    <string name="basic_fps_arr">アダプティブリフレッシュ (ARR)</string>
+    <string name="basic_fps_hdr_ratio">HDR / SDR 比</string>
+
+    <string name="basic_battery_charger">充電器</string>
+    <string name="basic_battery_charger_rating">充電器の定格</string>
+    <string name="basic_battery_avg_current">平均電流</string>
+    <string name="basic_battery_charging_policy">充電モード</string>
+    <string name="basic_battery_policy_default">標準</string>
+    <string name="basic_battery_policy_adaptive">アダプティブ</string>
+    <string name="basic_battery_policy_long_life">長寿命</string>
+    <string name="basic_battery_capacity_estimated_note">容量と健康度は充電カウンターからの推定値です（Root なし）。</string>
+
+    <string name="basic_power_rails_title">電力内訳（ODPM、約 30 秒平均）</string>
+    <string name="basic_power_rails_note">Android の電力モニターから取得。最短 30 秒ごとに更新され、アプリごとのノイズを含みます。</string>
+</resources>

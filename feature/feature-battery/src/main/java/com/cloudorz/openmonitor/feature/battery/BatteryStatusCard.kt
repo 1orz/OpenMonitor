@@ -178,6 +178,7 @@ fun BatteryStatusCard(
                     )
                 }
             }
+            FrameworkExtrasRow(battery = battery)
 
             Spacer(modifier = Modifier.height(12.dp))
             HorizontalDivider()
@@ -206,13 +207,13 @@ fun BatteryStatusCard(
                 if (battery.chargeFullMah != null) {
                     InfoItem(
                         label = stringResource(R.string.battery_actual_capacity),
-                        value = "%.0f mAh".format(battery.chargeFullMah),
+                        value = estimatedIf(battery.isEstimatedCapacity, "%.0f mAh".format(battery.chargeFullMah)),
                     )
                 }
                 if (battery.realHealthPercent != null) {
                     InfoItem(
                         label = stringResource(R.string.battery_health_percent),
-                        value = "${battery.realHealthPercent}%",
+                        value = estimatedIf(battery.isEstimatedCapacity, "${battery.realHealthPercent}%"),
                     )
                 } else {
                     InfoItem(
@@ -244,6 +245,55 @@ fun BatteryStatusCard(
         }
     }
 }
+
+/** Appends the localised "(est.)" suffix when [estimated]. */
+@Composable
+private fun estimatedIf(estimated: Boolean, value: String): String =
+    if (estimated) stringResource(R.string.basic_estimated_suffix, value) else value
+
+/**
+ * Charger / charging-policy / average-current facts that the framework
+ * exposes without root (battery intent extras, BatteryManager properties).
+ * Renders nothing when none are available.
+ */
+@Composable
+private fun FrameworkExtrasRow(battery: BatteryStatus) {
+    val policyRes = when (battery.chargingPolicy) {
+        CHARGING_POLICY_DEFAULT -> R.string.basic_battery_policy_default
+        CHARGING_POLICY_ADAPTIVE_AON, CHARGING_POLICY_ADAPTIVE_AC -> R.string.basic_battery_policy_adaptive
+        CHARGING_POLICY_ADAPTIVE_LONGLIFE -> R.string.basic_battery_policy_long_life
+        else -> null
+    }
+    val charger = battery.chargerType.takeIf { it.isNotBlank() && battery.isCharging }
+    val rating = battery.maxChargerPowerW
+    val avgCurrent = battery.currentAverageMa
+    if (charger == null && rating == null && avgCurrent == null && policyRes == null) return
+    Spacer(modifier = Modifier.height(8.dp))
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        if (charger != null) {
+            InfoItem(label = stringResource(R.string.basic_battery_charger), value = charger)
+        }
+        if (rating != null) {
+            InfoItem(label = stringResource(R.string.basic_battery_charger_rating), value = "%.1f W".format(rating))
+        }
+        if (avgCurrent != null) {
+            InfoItem(label = stringResource(R.string.basic_battery_avg_current), value = "$avgCurrent mA")
+        }
+        if (policyRes != null) {
+            InfoItem(label = stringResource(R.string.basic_battery_charging_policy), value = stringResource(policyRes))
+        }
+    }
+}
+
+// Values of BatteryManager.EXTRA_CHARGING_STATUS (public, API 34); the
+// matching CHARGING_POLICY_* constants themselves are @SystemApi.
+private const val CHARGING_POLICY_DEFAULT = 1
+private const val CHARGING_POLICY_ADAPTIVE_AON = 2
+private const val CHARGING_POLICY_ADAPTIVE_AC = 3
+private const val CHARGING_POLICY_ADAPTIVE_LONGLIFE = 4
 
 @Composable
 private fun InfoItem(label: String, value: String) {

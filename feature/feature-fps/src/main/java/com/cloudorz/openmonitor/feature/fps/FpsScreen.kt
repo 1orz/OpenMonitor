@@ -201,6 +201,12 @@ private fun FpsContent(
                 item(key = "perfetto") {
                     PerfettoCard(ui = perfetto, onToggle = onTogglePerfetto)
                 }
+            } else {
+                // No daemon (BASIC): SurfaceFlinger is off-limits, so show
+                // what public APIs can tell instead of an empty page.
+                item(key = "basic_display") {
+                    BasicDisplayPanel()
+                }
             }
 
             // Recording status card (shown when recording or countdown)
