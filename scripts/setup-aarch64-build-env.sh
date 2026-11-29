@@ -238,8 +238,8 @@ if [ ! -x "$HOME/.cargo/bin/cargo-ndk" ]; then
 fi
 
 # ── 8. Android debug keystore ───────────────────────────────────────────────
-# Required by :daemon-rust:computeCertSha256Debug, which reads the certificate
-# from ~/.android/debug.keystore to embed its SHA-256 into the Rust binary.
+# Required by :daemon-rust:cargoBuildDebug, which reads the certificate from
+# ~/.android/debug.keystore to embed its SHA-256 into the Rust binary.
 # AGP normally auto-creates this on first build, but only on hosts where the
 # Studio/AGP-bundled keytool path is wired up; on a bare aarch64 Linux it
 # isn't, so generate it ourselves with the conventional debug values.
@@ -255,7 +255,7 @@ fi
 
 # ── 9. local.properties + user gradle.properties ────────────────────────────
 # Update sdk.dir in-place rather than truncating — local.properties may carry
-# project-specific keys (daemon.handshake.key) that must be preserved.
+# other project-specific keys that must be preserved.
 msg "Setting sdk.dir in local.properties"
 LOCAL_PROPS="$PROJECT_DIR/local.properties"
 touch "$LOCAL_PROPS"

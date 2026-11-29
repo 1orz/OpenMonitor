@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Phase 2B end-to-end smoke test — connects to the daemon's TCP/JSON IPC,
-performs the HMAC-SHA256 handshake, calls `diag_subscribe`, and prints
+performs the protocol-version hello, calls `diag_subscribe`, and prints
 every `diag_indication` frame the daemon pushes for ~10 seconds.
 
 Usage:
@@ -12,6 +12,8 @@ Example:
     python3 smoke_phase2b.py 127.0.0.1:9876
 
 The daemon listens on 127.0.0.1:9876 only, so reach it via `adb forward`.
+adb-forwarded connections arrive as uid shell (2000), which only a shell
+daemon (Shizuku / ADB mode) or `adb root` accepts — see daemon-rust/src/peer_uid.rs.
 
 Expected output:
     [smoke] auth_ok daemon_version=... pid=...
@@ -21,28 +23,13 @@ Expected output:
     ...
 """
 
-import hashlib
-import hmac
 import json
-import os
-import secrets
 import socket
 import struct
 import sys
 import time
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-LOCAL_PROPS = os.path.join(REPO_ROOT, "local.properties")
-PROTOCOL_VERSION = 6
-
-
-def load_handshake_key() -> bytes:
-    with open(LOCAL_PROPS) as f:
-        for line in f:
-            if line.startswith("daemon.handshake.key="):
-                hex_str = line.split("=", 1)[1].strip()
-                return bytes.fromhex(hex_str)
-    raise SystemExit("daemon.handshake.key missing from local.properties")
+PROTOCOL_VERSION = 7
 
 
 def write_frame(sock: socket.socket, obj: dict) -> None:
@@ -67,28 +54,8 @@ def read_frame(sock: socket.socket) -> dict | None:
     return json.loads(body.decode("utf-8"))
 
 
-def compute_proof(role: bytes, c_nonce: bytes, s_nonce: bytes, key: bytes) -> str:
-    msg = role + b"\0" + c_nonce + s_nonce
-    return hmac.new(key, msg, hashlib.sha256).hexdigest()
-
-
-def handshake(sock: socket.socket, key: bytes) -> dict:
-    c_nonce = secrets.token_bytes(32)
-    write_frame(sock, {
-        "cmd": "hello",
-        "proto_version": PROTOCOL_VERSION,
-        "client_nonce": c_nonce.hex(),
-    })
-    server_hello = read_frame(sock)
-    assert server_hello and server_hello.get("type") == "server_hello", (
-        f"bad server_hello: {server_hello}"
-    )
-    s_nonce = bytes.fromhex(server_hello["server_nonce"])
-    expected_s_proof = compute_proof(b"S2C", c_nonce, s_nonce, key)
-    assert server_hello["server_proof"] == expected_s_proof, "server_proof mismatch"
-
-    c_proof = compute_proof(b"C2S", c_nonce, s_nonce, key)
-    write_frame(sock, {"cmd": "auth_response", "client_proof": c_proof})
+def handshake(sock: socket.socket) -> dict:
+    write_frame(sock, {"cmd": "hello", "proto_version": PROTOCOL_VERSION})
     auth_ok = read_frame(sock)
     assert auth_ok and auth_ok.get("type") == "auth_ok", f"auth_fail: {auth_ok}"
     return auth_ok
@@ -96,12 +63,11 @@ def handshake(sock: socket.socket, key: bytes) -> dict:
 
 def main(target: str, watch_secs: float = 30.0) -> int:
     host, port = target.split(":")
-    key = load_handshake_key()
     print(f"[smoke] connecting to {host}:{port}")
     sock = socket.create_connection((host, int(port)), timeout=5)
     sock.settimeout(15.0)
 
-    auth_ok = handshake(sock, key)
+    auth_ok = handshake(sock)
     print(
         f"[smoke] auth_ok daemon_version={auth_ok.get('daemon_version')} "
         f"git_commit={auth_ok.get('git_commit')} pid={auth_ok.get('pid')}"

@@ -24,11 +24,27 @@ path to `sock.path` in the data directory, then enters `run_daemon`.
 
 ### Authentication
 
-- **SO_PEERCRED** — every accepted connection is checked for UID match.
-- **APK v2 certificate pinning** — on non-ADB modes the daemon reads the
-  caller's APK from `/proc/<pid>/cmdline` and verifies the signing-block
-  certificate SHA-256 against a build-time-embedded hash (Gradle
-  `computeCertSha256` task). ADB mode is explicitly permissive.
+No shared secret (anything inside the APK is readable by every app).
+KernelSU-style app identity instead — see `src/auth.rs`:
+
+- **Expected signer** — the SHA-256 of the certificate that signs the
+  OpenMonitor APK is baked in at build time (`OPENMONITOR_SIGNER_SHA256`,
+  computed by the Gradle `cargoBuild{Debug,Release}` tasks from the variant's
+  keystore: debug keystore for debug, release keystore — or the debug
+  keystore when none is configured — for release/alpha). Plain `cargo build`
+  without it yields a daemon that trusts no app (fail closed, logged loudly).
+- **Crowning** — `pm list packages -f -U com.cloudorz.openmonitor` gives the
+  app id and installed `base.apk`; the APK Signing Block is parsed
+  (`src/apk_sign.rs`) and the app id is trusted only if every signer of every
+  v2 / v3 / v3.1 block matches. Re-done when an unknown uid connects (rate
+  limited) and when the verified APK path disappears (app update / uninstall).
+- **Peer uid** — every accepted TCP connection is attributed to a uid via
+  `/proc/net/tcp{,6}`; only uid 0, the daemon's own uid and the crowned app
+  id get through. Others receive `auth_fail` (`code: "rejected"`, with the
+  reason) and are disconnected.
+- **Hello** — `{"cmd":"hello","proto_version":7}` → `auth_ok` (daemon
+  identity) or `auth_fail` (`code: "protocol"`) so the app can replace a
+  stale daemon.
 
 ### Threads
 
@@ -57,8 +73,9 @@ src/
   lib.rs            Library surface (for host tests)
   core.rs           run_daemon: socket bind, thread spawn, serve loop
   ipc.rs            AF_UNIX accept + length-prefixed JSON framing
-  auth.rs           SO_PEERCRED + APK v2 cert pinning policy
-  apk_sign.rs       APK Signing Block v2 parser + SHA-256 fingerprint
+  auth.rs           App-identity policy + build-time expected signer digest
+  peer_uid.rs       Peer uid lookup (/proc/net/tcp) + signature-verified app id
+  apk_sign.rs       APK Signing Block v2/v3/v3.1 parser + cert SHA-256
   snapshot.rs       SnapshotStore (Arc<Mutex<DaemonSnapshot>>)
   logging.rs        android_log / stderr log sink
   subproc.rs        fork+exec+SIGKILL-timeout helper for dumpsys
