@@ -100,10 +100,14 @@ class BasicModeSnapshotSource @Inject constructor(
     }
 
     /**
-     * Build one snapshot on demand (widget / notification refresh while no
-     * UI is collecting [snapshots]). Also refreshes [latest].
+     * [latest] if it is younger than [maxAgeMs], otherwise a snapshot built
+     * on demand (widget / notification refresh while no UI is collecting
+     * [snapshots]). Also refreshes [latest].
      */
-    suspend fun snapshotOnce(): MonitorSnapshot = buildSnapshot().also { latest = it }
+    suspend fun latestOrBuild(maxAgeMs: Long = 5_000L): MonitorSnapshot {
+        latest?.takeIf { System.currentTimeMillis() - it.timestamp < maxAgeMs }?.let { return it }
+        return buildSnapshot().also { latest = it }
+    }
 
     private suspend fun buildSnapshot(): MonitorSnapshot {
         val battery = readBattery()
