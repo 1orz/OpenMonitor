@@ -21,7 +21,7 @@ path = "src/lib.rs"
 
 [dependencies]
 # POSIX: fork, setsid, signal.
-nix = { version = "0.31", features = ["fs", "process", "signal", "socket", "user"] }
+nix = { version = "0.32", features = ["fs", "process", "signal", "socket", "user"] }
 
 libc = "0.2"
 # `std` feature enables `set_boxed_logger`.
