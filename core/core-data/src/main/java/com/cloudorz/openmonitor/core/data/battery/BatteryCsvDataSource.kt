@@ -330,6 +330,9 @@ class BatteryCsvDataSource @Inject constructor(
         val result = mutableListOf<File>()
         val rootModeBattery = File(context.filesDir, "battery")
         if (rootModeBattery.isDirectory) result += rootModeBattery
+        // BASIC-mode archive written by AppBatteryRecorder (app-owned).
+        val appBattery = File(context.filesDir, AppBatteryRecorder.ROOT_DIR)
+        if (appBattery.isDirectory) result += appBattery
         val shellModeBattery = File("/data/local/tmp/openmonitor/battery")
         if (shellModeBattery.isDirectory) result += shellModeBattery
         return result

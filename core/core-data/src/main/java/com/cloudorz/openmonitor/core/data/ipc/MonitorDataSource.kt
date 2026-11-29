@@ -77,8 +77,11 @@ class MonitorDataSource @Inject constructor(
      * Returns `null` when neither has produced anything yet.
      */
     fun latestSnapshot(): MonitorSnapshot? {
-        val raw = daemonClient.snapshots.replayCache.firstOrNull()
-            ?: return if (!daemonClient.connected.value) latestBasicSnapshot() else null
+        // DaemonClient never resets its replay cache on disconnect, so the
+        // connection state decides — not cache emptiness — or a stale daemon
+        // frame would shadow the BASIC snapshot forever.
+        if (!daemonClient.connected.value) return latestBasicSnapshot()
+        val raw = daemonClient.snapshots.replayCache.firstOrNull() ?: return null
         return MonitorSnapshotAdapter.toDomain(raw)
     }
 

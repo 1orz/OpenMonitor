@@ -35,9 +35,12 @@ import javax.inject.Singleton
  *
  * Samples every [SAMPLE_INTERVAL_MS] (the daemon's cadence) while the
  * privilege mode is BASIC and the user's "record battery history" switch is
- * on, and writes daemon-format rows into `filesDir/battery` — the directory
- * [BatteryCsvDataSource] already reads — so the history chart, per-app list,
- * screen-on time and drain estimate work without root.
+ * on, and writes daemon-format rows into `filesDir/battery_app` — one of
+ * the roots [BatteryCsvDataSource] reads — so the history chart, per-app
+ * list, screen-on time and drain estimate work without root. It is kept
+ * apart from the root daemon's `filesDir/battery`, which the daemon creates
+ * as uid 0: after a drop from ROOT to BASIC the app uid can neither create
+ * segments in nor unlink segments from those directories.
  *
  * Fields come from public APIs: capacity / voltage / temperature / status
  * from the sticky battery intent, current from `BATTERY_PROPERTY_CURRENT_NOW`
@@ -67,7 +70,9 @@ class AppBatteryRecorder @Inject constructor(
 
     /**
      * Start following [recordingEnabled]. Idempotent; called once by
-     * [com.cloudorz.openmonitor.core.data.repository.BatteryRepository].
+     * [com.cloudorz.openmonitor.core.data.repository.BatteryRepository],
+     * which the Application constructs eagerly so recording resumes on any
+     * process start (service restart, boot), not only when UI injects it.
      */
     fun bind(recordingEnabled: StateFlow<Boolean>) {
         synchronized(this) {
@@ -178,7 +183,9 @@ class AppBatteryRecorder @Inject constructor(
 
     companion object {
         private const val TAG = "OM-AppBatteryRecorder"
-        private const val ROOT_DIR = "battery"
+
+        /** App-owned archive root, separate from the daemon's `battery`. */
+        const val ROOT_DIR = "battery_app"
 
         /** Matches the daemon's `battery::INTERVAL_MS`. */
         const val SAMPLE_INTERVAL_MS = 5_000L
