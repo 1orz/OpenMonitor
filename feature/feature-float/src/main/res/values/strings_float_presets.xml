@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="float_presets_title">Presets</string>
+    <string name="float_presets_desc">Tap a preset to switch the overlay to it.</string>
+    <string name="float_preset_gaming">Gaming (FPS only)</string>
+    <string name="float_preset_benchmark">Benchmark (CPU/GPU/thermal)</string>
+    <string name="float_preset_status_bar">Status bar (mini monitor)</string>
+    <string name="float_preset_builtin">Built-in</string>
+    <string name="float_preset_save_current">Save current layout as preset</string>
+    <string name="float_preset_name_hint">Preset name</string>
+    <string name="float_preset_save">Save</string>
+    <string name="float_preset_cancel">Cancel</string>
+    <string name="float_preset_delete">Delete preset</string>
+    <string name="float_preset_saved">Preset saved</string>
+    <string name="float_preset_save_empty">Turn on at least one monitor before saving a preset</string>
+    <string name="float_preset_applied">Preset applied</string>
+    <string name="float_app_rules_title">Per-app presets</string>
+    <string name="float_app_rules_auto">Switch automatically</string>
+    <string name="float_app_rules_auto_desc">Apply an app\'s preset while it is in the foreground</string>
+    <string name="float_app_rules_usage_hint">Basic mode needs Usage access to detect the foreground app.</string>
+    <string name="float_app_rules_on_leave">When leaving the app</string>
+    <string name="float_app_rules_previous">Restore previous layout</string>
+    <string name="float_app_rules_add">Add app</string>
+    <string name="float_app_rules_empty">No apps mapped yet.</string>
+    <string name="float_app_rules_remove">Remove rule</string>
+    <string name="float_app_pick_title">Choose an app</string>
+    <string name="float_app_search_hint">Search apps</string>
+    <string name="float_app_pick_preset">Preset for %1$s</string>
+    <string name="float_app_loading">Loading apps…</string>
+</resources>

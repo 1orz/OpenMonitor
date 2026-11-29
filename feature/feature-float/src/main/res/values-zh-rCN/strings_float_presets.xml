@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="float_presets_title">预设</string>
+    <string name="float_presets_desc">点按预设即可切换悬浮窗布局。</string>
+    <string name="float_preset_gaming">游戏（仅帧率）</string>
+    <string name="float_preset_benchmark">跑分（CPU/GPU/温度）</string>
+    <string name="float_preset_status_bar">状态栏（迷你监视器）</string>
+    <string name="float_preset_builtin">内置</string>
+    <string name="float_preset_save_current">将当前布局保存为预设</string>
+    <string name="float_preset_name_hint">预设名称</string>
+    <string name="float_preset_save">保存</string>
+    <string name="float_preset_cancel">取消</string>
+    <string name="float_preset_delete">删除预设</string>
+    <string name="float_preset_saved">预设已保存</string>
+    <string name="float_preset_save_empty">请先开启至少一个监视器再保存预设</string>
+    <string name="float_preset_applied">已应用预设</string>
+    <string name="float_app_rules_title">按应用切换预设</string>
+    <string name="float_app_rules_auto">自动切换</string>
+    <string name="float_app_rules_auto_desc">应用位于前台时自动套用其预设</string>
+    <string name="float_app_rules_usage_hint">基础模式需要“使用情况访问权限”才能识别前台应用。</string>
+    <string name="float_app_rules_on_leave">离开应用时</string>
+    <string name="float_app_rules_previous">恢复之前的布局</string>
+    <string name="float_app_rules_add">添加应用</string>
+    <string name="float_app_rules_empty">尚未设置任何应用。</string>
+    <string name="float_app_rules_remove">移除规则</string>
+    <string name="float_app_pick_title">选择应用</string>
+    <string name="float_app_search_hint">搜索应用</string>
+    <string name="float_app_pick_preset">%1$s 的预设</string>
+    <string name="float_app_loading">正在加载应用…</string>
+</resources>
