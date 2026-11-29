@@ -2,9 +2,12 @@ package com.cloudorz.openmonitor.core.data
 
 import com.cloudorz.openmonitor.core.data.battery.BatteryCalibration
 import com.cloudorz.openmonitor.core.data.battery.BatteryCsvDataSource
+import com.cloudorz.openmonitor.core.data.timeline.SessionTimelineCsv
 import com.cloudorz.openmonitor.core.database.dao.ChargeStatDao
 import com.cloudorz.openmonitor.core.database.dao.FpsSessionDao
 import com.cloudorz.openmonitor.core.database.dao.PowerStatDao
+import com.cloudorz.openmonitor.core.model.fps.SessionEventCategory
+import com.cloudorz.openmonitor.core.model.fps.SessionTimelineEvent
 import java.io.OutputStream
 import java.util.Locale
 import javax.inject.Inject
@@ -120,6 +123,20 @@ class CsvExporter @Inject constructor(
                 }
                 writer.appendLine(row)
             }
+
+            // Session timeline (cellular / thermal / charger / refresh-rate
+            // events) as a separate section below the frame rows.
+            val events = fpsSessionDao.getSessionEventsOnce(sessionId).map {
+                SessionTimelineEvent(
+                    timestamp = it.timestamp,
+                    category = SessionEventCategory.fromStorage(it.category),
+                    kind = it.kind,
+                    label = it.label,
+                    detail = it.detail,
+                )
+            }
+            val sessionStart = records.firstOrNull()?.timestamp ?: events.firstOrNull()?.timestamp ?: 0L
+            SessionTimelineCsv.appendSection(writer, events, sessionStart)
         }
     }
 }

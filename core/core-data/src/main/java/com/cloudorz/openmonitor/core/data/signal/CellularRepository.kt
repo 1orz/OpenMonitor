@@ -139,8 +139,52 @@ class CellularRepository @Inject constructor(
     private var modeJob: Job? = null
     @Volatile private var started: Boolean = false
 
+    // Who keeps the telephony listeners running: the Cellular screen via
+    // start()/stop() (one boolean holder) plus any [hold] handles (the FPS
+    // session timeline). Listeners run while either is active.
+    private val holdLock = Any()
+    private var uiStarted = false
+    private var holdCount = 0
+
     /** Idempotent — calling twice is a no-op. */
     override fun start() {
+        synchronized(holdLock) {
+            uiStarted = true
+            startListening()
+        }
+    }
+
+    override fun stop() {
+        synchronized(holdLock) {
+            uiStarted = false
+            if (holdCount == 0) stopListening()
+        }
+    }
+
+    /**
+     * Keep [snapshots] live independently of the Cellular screen — used by
+     * the FPS session timeline to catch serving-cell / RAT changes during a
+     * recording (works in every privilege mode). The screen's [stop] won't
+     * tear the listeners down while a hold is open, and closing the hold
+     * won't stop them while the screen is showing. Extra closes are ignored.
+     */
+    fun hold(): AutoCloseable {
+        synchronized(holdLock) {
+            holdCount++
+            startListening()
+        }
+        val released = java.util.concurrent.atomic.AtomicBoolean(false)
+        return AutoCloseable {
+            if (released.compareAndSet(false, true)) {
+                synchronized(holdLock) {
+                    holdCount--
+                    if (holdCount == 0 && !uiStarted) stopListening()
+                }
+            }
+        }
+    }
+
+    private fun startListening() {
         if (started) return
         started = true
         subscriptionJob = scope.launch {
@@ -166,7 +210,7 @@ class CellularRepository @Inject constructor(
         startPulse()
     }
 
-    override fun stop() {
+    private fun stopListening() {
         if (!started) return
         started = false
         subscriptionJob?.cancel()
