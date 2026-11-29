@@ -34,6 +34,7 @@
 //!   { "cmd": "set_topics",  "thermal_zones": bool?, "proc_top": bool?,
 //!                            "threads_pid": N? }
 //!   { "cmd": "set_interest", "subsystems": ["fps", "cpu", ...]? }
+//!   { "cmd": "set_screen", "on": bool }
 //!   { "cmd": "proc_list" / "proc_detail" / "proc_threads" / "proc_kill" }
 //!   { "cmd": "set_battery_recording" / "get_battery_recording"
 //!     / "clear_battery_history" }
@@ -52,6 +53,12 @@
 //! names are ignored. Subsystems no connected client wants are skipped, and
 //! with no client or the screen off the collectors slow down or park (see
 //! [`crate::activity`]).
+//!
+//! `set_screen` (optional, no reply) is the app forwarding its own
+//! `ACTION_SCREEN_ON/OFF` broadcast. `om-fg` only probes `dumpsys power`
+//! every few seconds while the screen is off, so without this hint the
+//! collectors would stay in their idle cadence for up to that long after
+//! the user turns the screen back on.
 
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
@@ -592,6 +599,13 @@ fn handle_connection_inner<S: Read + Write>(
                         }
                         log::info!("conn#{id}: interest {subsystems:?} → {mask:#x}");
                         activity.set_interest(id, mask);
+                    }
+                    ClientCmd::SetScreen { on } => {
+                        // Wakes the waiting collectors on a real transition;
+                        // om-fg's next power probe confirms or corrects it.
+                        if activity.set_screen_on(on) != on {
+                            log::info!("conn#{id}: screen_on={on} (client hint)");
+                        }
                     }
                     ClientCmd::ProcList { id: req_id, filter, sort, limit } => {
                         let params = procops::ListParams {
@@ -1268,6 +1282,10 @@ enum ClientCmd {
         #[serde(default)]
         subsystems: Option<Vec<String>>,
     },
+    /// Screen interactivity as seen by the app (see module docs).
+    SetScreen {
+        on: bool,
+    },
     ProcList {
         #[serde(default)]
         id: Option<u64>,
@@ -1562,6 +1580,14 @@ mod tests {
             }
             other => panic!("unexpected {other:?}"),
         }
+    }
+
+    #[test]
+    fn set_screen_parses() {
+        let cmd: ClientCmd = serde_json::from_str(r#"{"cmd":"set_screen","on":false}"#).unwrap();
+        assert!(matches!(cmd, ClientCmd::SetScreen { on: false }));
+        let cmd: ClientCmd = serde_json::from_str(r#"{"cmd":"set_screen","on":true}"#).unwrap();
+        assert!(matches!(cmd, ClientCmd::SetScreen { on: true }));
     }
 
     #[test]

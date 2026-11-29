@@ -9,7 +9,8 @@
 //! * authenticated IPC clients, each with an optional *interest* mask set by
 //!   the `set_interest` request (see [`crate::ipc`]); a client that never
 //!   sends one is interested in everything, exactly as before;
-//! * screen interactivity, published by `om-fg` from `dumpsys power`.
+//! * screen interactivity, published by `om-fg` from `dumpsys power` and
+//!   pushed by the app (`set_screen`) the moment its screen broadcast fires.
 //!
 //! The daemon is *idle* when no client is connected or the screen is off.
 //! Idle collectors slow down or park; every state change bumps a generation
@@ -285,8 +286,9 @@ pub enum FgPlan {
 
 /// `om-fg` cadence while a client looks at a live screen.
 pub const FG_ACTIVE_INTERVAL: Duration = Duration::from_secs(2);
-/// `om-fg` cadence otherwise — matches the battery archiver's 5 s rows, and
-/// bounds the screen-on detection delay for a connected client.
+/// `om-fg` cadence otherwise — matches the battery archiver's 5 s rows. A
+/// connected app reports screen-on itself (`set_screen`), so this only
+/// bounds the detection delay when that hint is missing.
 pub const FG_IDLE_INTERVAL: Duration = Duration::from_secs(5);
 
 /// * client + screen on → 2 s, focus if a client wants focus/FPS or the

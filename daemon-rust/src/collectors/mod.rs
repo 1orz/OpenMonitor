@@ -71,6 +71,9 @@ fn sampler_loop(store: SnapshotStore, topics: TopicStore, activity: Activity, ex
     let mut mem = memory::MemoryReader::open();
     let active_interval = Duration::from_millis(SAMPLE_INTERVAL_MS as u64);
     let mut was_idle = false;
+    // Whether the previous tick ran the CPU reader; its deltas are only
+    // meaningful across consecutive runs.
+    let mut cpu_ran = false;
 
     while !exit_flag.load(Ordering::Acquire) {
         let t0 = std::time::Instant::now();
@@ -94,6 +97,12 @@ fn sampler_loop(store: SnapshotStore, topics: TopicStore, activity: Activity, ex
 
         let now_ns = now_monotonic_ns();
         let p = power.sample();
+        if plan.cpu && !cpu_ran {
+            // CPU wanted again after being skipped: re-baseline so this tick
+            // reads as a first sample rather than an average over the gap.
+            cpu.reset_baseline();
+        }
+        cpu_ran = plan.cpu;
         let c = plan.cpu.then(|| cpu.sample());
         let th = plan
             .thermal
