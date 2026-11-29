@@ -80,6 +80,16 @@ class FloatPresetAutoSwitcher(
         activePresetId = null
     }
 
+    /**
+     * Seed [activePresetId] from persisted state after a service / process
+     * restart, so an app that is still mapped is recognised as already
+     * switched (no second Apply that would capture the preset as baseline)
+     * and leaving it still reverts.
+     */
+    fun restoreActive(presetId: String?) {
+        activePresetId = presetId?.takeIf { it.isNotBlank() }
+    }
+
     /** Auto-switch was turned off: revert if we had switched, and forget all state. */
     fun onDisabled(): Action {
         val hadActive = activePresetId != null

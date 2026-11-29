@@ -27,6 +27,16 @@ data class FloatPresetConfig(
 }
 
 /**
+ * Auto-switch state that must outlive the float service: the preset the
+ * switcher applied and the user's layout from before the first switch
+ * (null when none was captured).
+ */
+data class FloatAutoSwitchState(
+    val activePresetId: String,
+    val baseline: FloatPreset?,
+)
+
+/**
  * Persists floating-overlay presets and per-app mappings, and translates
  * between a [FloatPreset] and the overlay's live settings (the
  * `monitor_settings` keys the float service listens on, plus the window
@@ -133,6 +143,38 @@ class FloatPresetStore @Inject constructor(
         mutate { cfg -> cfg.copy(defaultPresetId = id?.takeIf { it in cfg.presetIds }) }
     }
 
+    /**
+     * Persist the auto-switch state so a service / process restart while a
+     * mapped app is in front neither re-captures the preset as the baseline
+     * nor loses the user's real layout.
+     */
+    fun saveAutoSwitchState(state: FloatAutoSwitchState) {
+        prefs.edit {
+            putString(KEY_AUTO_ACTIVE_PRESET, state.activePresetId)
+            val baseline = state.baseline
+            if (baseline != null) {
+                putString(KEY_AUTO_BASELINE, FloatPresets.encodePreset(baseline))
+            } else {
+                remove(KEY_AUTO_BASELINE)
+            }
+        }
+    }
+
+    fun loadAutoSwitchState(): FloatAutoSwitchState? {
+        val active = prefs.getString(KEY_AUTO_ACTIVE_PRESET, null)?.takeIf { it.isNotBlank() } ?: return null
+        return FloatAutoSwitchState(
+            activePresetId = active,
+            baseline = FloatPresets.decodePreset(prefs.getString(KEY_AUTO_BASELINE, null)),
+        )
+    }
+
+    fun clearAutoSwitchState() {
+        prefs.edit {
+            remove(KEY_AUTO_ACTIVE_PRESET)
+            remove(KEY_AUTO_BASELINE)
+        }
+    }
+
     /** The current overlay layout as a preset (enabled monitors, alpha, mini placement, window positions). */
     fun captureCurrent(id: String, name: String = ""): FloatPreset {
         val monitors = settingsPrefs.getStringSet(KEY_ENABLED_MONITORS, emptySet()).orEmpty()
@@ -188,6 +230,8 @@ class FloatPresetStore @Inject constructor(
         private const val KEY_APP_MAPPINGS = "app_mappings"
         private const val KEY_AUTO_SWITCH = "auto_switch_enabled"
         private const val KEY_DEFAULT_PRESET = "default_preset_id"
+        private const val KEY_AUTO_ACTIVE_PRESET = "auto_switch_active_preset"
+        private const val KEY_AUTO_BASELINE = "auto_switch_baseline"
 
         // Must stay in sync with FloatMonitorService / FloatWindowManager.
         // Duplicated because core-data can't depend on the service module.

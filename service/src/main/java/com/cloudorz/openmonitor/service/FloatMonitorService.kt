@@ -30,6 +30,7 @@ import com.cloudorz.openmonitor.core.data.datasource.GpuDataSource
 import com.cloudorz.openmonitor.core.data.datasource.AppInfoResolver
 import com.cloudorz.openmonitor.core.data.datasource.ForegroundAppDataSource
 import com.cloudorz.openmonitor.core.data.datasource.ThermalDataSource
+import com.cloudorz.openmonitor.core.data.floatpreset.FloatAutoSwitchState
 import com.cloudorz.openmonitor.core.data.floatpreset.FloatPreset
 import com.cloudorz.openmonitor.core.data.floatpreset.FloatPresetAutoSwitcher
 import com.cloudorz.openmonitor.core.data.floatpreset.FloatPresetConfig
@@ -206,12 +207,20 @@ class FloatMonitorService : LifecycleService() {
     private var floatStarted = false
     // Per-app preset auto-switch: polling loop, its debounce state machine,
     // and the layout captured before the first automatic switch (restored on
-    // leaving the mapped app unless a default preset is configured).
+    // leaving the mapped app unless a default preset is configured). Both are
+    // mirrored into FloatPresetStore and seeded back here on first use, so a
+    // restart while a mapped app is in front doesn't capture the preset as
+    // the baseline.
     private var autoSwitchJob: Job? = null
-    private val autoSwitcher by lazy {
-        FloatPresetAutoSwitcher(ignoredPackages = setOf(packageName, "com.android.systemui"))
-    }
     private var autoSwitchBaseline: FloatPreset? = null
+    private val autoSwitcher by lazy {
+        FloatPresetAutoSwitcher(ignoredPackages = setOf(packageName, "com.android.systemui")).also { switcher ->
+            floatPresetStore.loadAutoSwitchState()?.let { state ->
+                switcher.restoreActive(state.activePresetId)
+                autoSwitchBaseline = state.baseline
+            }
+        }
+    }
 
     /** One process-overlay row: an app (all its processes summed) or a native process. */
     @Immutable
@@ -375,6 +384,7 @@ class FloatMonitorService : LifecycleService() {
     }
 
     fun onProcessClose() {
+        noteManualLayoutChange()
         removeMonitor(TYPE_PROCESS)
     }
 
@@ -470,6 +480,7 @@ class FloatMonitorService : LifecycleService() {
     }
 
     fun onThreadClose() {
+        noteManualLayoutChange()
         removeMonitor(TYPE_THREAD)
     }
 
@@ -553,6 +564,7 @@ class FloatMonitorService : LifecycleService() {
     }
 
     fun toggleMonitorFromPanel(type: String) {
+        noteManualLayoutChange()
         if (floatWindowManager.isWindowActive(type)) {
             removeMonitor(type)
         } else {
@@ -734,10 +746,14 @@ class FloatMonitorService : LifecycleService() {
             ACTION_STOP -> stopFloatService()
             ACTION_ADD_MONITOR -> {
                 val type = intent.getStringExtra(EXTRA_MONITOR_TYPE) ?: return START_STICKY
+                // FloatMonitorViewModel re-sends ADD for already-open monitors
+                // when its screen opens; only a real change is a manual override.
+                if (!floatWindowManager.isWindowActive(type)) noteManualLayoutChange()
                 addMonitor(type)
             }
             ACTION_REMOVE_MONITOR -> {
                 val type = intent.getStringExtra(EXTRA_MONITOR_TYPE) ?: return START_STICKY
+                if (floatWindowManager.isWindowActive(type)) noteManualLayoutChange()
                 removeMonitor(type)
             }
             ACTION_SHOW_PANEL -> {
@@ -752,8 +768,7 @@ class FloatMonitorService : LifecycleService() {
                     return START_STICKY
                 }
                 // A hand-picked preset wins over auto-switch: no revert when the current app is left.
-                autoSwitcher.onManualOverride()
-                autoSwitchBaseline = null
+                noteManualLayoutChange()
                 applyPreset(preset)
             }
         }
@@ -1014,7 +1029,7 @@ class FloatMonitorService : LifecycleService() {
                     height = WindowManager.LayoutParams.WRAP_CONTENT,
                     y = 200,
                     onClick = { onLoadMonitorModeToggle() },
-                    onDoubleTap = { removeMonitor(type) },
+                    onDoubleTap = { noteManualLayoutChange(); removeMonitor(type) },
                     darkTheme = floatDarkTheme,
                     alpha = effectiveAlphaFor(type),
                 ) {
@@ -1068,7 +1083,7 @@ class FloatMonitorService : LifecycleService() {
                     height = WindowManager.LayoutParams.WRAP_CONTENT,
                     y = 200,
                     alpha = effectiveAlphaFor(type),
-                    onDoubleTap = { removeMonitor(type) },
+                    onDoubleTap = { noteManualLayoutChange(); removeMonitor(type) },
                     darkTheme = floatDarkTheme,
                 ) {
                     FloatTemperatureContent(service, showExtended = service.tempShowExtended.collectAsState().value)
@@ -1093,7 +1108,7 @@ class FloatMonitorService : LifecycleService() {
                     width = WindowManager.LayoutParams.WRAP_CONTENT,
                     height = WindowManager.LayoutParams.WRAP_CONTENT,
                     y = 200,
-                    onDoubleTap = { removeMonitor(type) },
+                    onDoubleTap = { noteManualLayoutChange(); removeMonitor(type) },
                     darkTheme = floatDarkTheme,
                     alpha = effectiveAlphaFor(type),
                 ) {
@@ -1172,6 +1187,16 @@ class FloatMonitorService : LifecycleService() {
         // window is left, which must not happen halfway through a swap.
         // New windows open at the positions just written by writeToSettings().
         for (type in desired - active) addMonitor(type)
+        if (desired.none { floatWindowManager.isWindowActive(it) }) {
+            // Every add failed (addMonitor swallows BadTokenException, e.g.
+            // overlay permission revoked). Removing now would close the last
+            // window and stopFloatService() would wipe the saved overlay
+            // state; keep what is on screen and re-sync the persisted set.
+            Log.e(TAG, "applyPreset(${preset.id}): no preset window could be added, keeping current layout")
+            saveEnabledMonitors()
+            updateActiveMonitorIds()
+            return
+        }
         for (type in active - desired) removeMonitor(type)
         for ((type, pos) in preset.positions) {
             if (type in active && type in desired) {
@@ -1222,18 +1247,34 @@ class FloatMonitorService : LifecycleService() {
                 if (action.captureBaseline) {
                     autoSwitchBaseline = floatPresetStore.captureCurrent(AUTO_SWITCH_BASELINE_ID)
                 }
+                floatPresetStore.saveAutoSwitchState(
+                    FloatAutoSwitchState(action.presetId, autoSwitchBaseline),
+                )
                 Log.i(TAG, "auto-switch: applying preset ${action.presetId}")
                 applyPreset(preset)
             }
             FloatPresetAutoSwitcher.Action.Revert -> {
                 val target = cfg.preset(cfg.defaultPresetId) ?: autoSwitchBaseline
                 autoSwitchBaseline = null
+                floatPresetStore.clearAutoSwitchState()
                 if (target != null) {
                     Log.i(TAG, "auto-switch: reverting to ${target.id}")
                     applyPreset(target)
                 }
             }
         }
+    }
+
+    /**
+     * The user changed the layout by hand (toggle, close, double-tap, settings
+     * switch, preset picked): their choice wins, so leaving the mapped app must
+     * not revert it. Not called from addMonitor/removeMonitor themselves —
+     * applyPreset() goes through those.
+     */
+    private fun noteManualLayoutChange() {
+        autoSwitcher.onManualOverride()
+        autoSwitchBaseline = null
+        floatPresetStore.clearAutoSwitchState()
     }
 
     private fun saveEnabledMonitors() {

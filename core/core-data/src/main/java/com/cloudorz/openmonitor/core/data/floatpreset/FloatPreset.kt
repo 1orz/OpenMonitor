@@ -105,6 +105,21 @@ object FloatPresets {
             .toList()
     }
 
+    /** Single-preset codec (the auto-switch baseline); no built-in / id filtering. */
+    fun encodePreset(preset: FloatPreset): String =
+        json.encodeToString(FloatPreset.serializer(), preset)
+
+    /** Tolerant decode of [encodePreset]: corrupt JSON or no usable monitor yields null. */
+    fun decodePreset(raw: String?): FloatPreset? {
+        if (raw.isNullOrBlank()) return null
+        val decoded = try {
+            json.decodeFromString(FloatPreset.serializer(), raw)
+        } catch (_: Exception) {
+            return null
+        }
+        return sanitize(decoded).takeIf { it.monitors.isNotEmpty() }
+    }
+
     fun encodeMappings(mappings: Map<String, String>): String =
         json.encodeToString(mappingSerializer, mappings)
 

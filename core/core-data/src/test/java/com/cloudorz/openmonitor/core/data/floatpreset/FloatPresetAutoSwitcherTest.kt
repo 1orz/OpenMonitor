@@ -119,4 +119,34 @@ class FloatPresetAutoSwitcherTest {
         assertEquals(Action.None, s.sample("com.game", 10_000))
         assertEquals(Action.Apply(FloatPresets.ID_GAMING, true), s.sample("com.game", 12_000))
     }
+
+    @Test
+    fun `restored active preset is not re-applied and still reverts`() {
+        // Service restarted while the mapped app is in front.
+        val s = switcher()
+        s.restoreActive(FloatPresets.ID_GAMING)
+        s.sample("com.game", 0)
+        assertEquals(Action.None, s.sample("com.game", 2_000))
+        assertEquals(FloatPresets.ID_GAMING, s.activePresetId)
+        s.sample("com.unmapped", 3_000)
+        assertEquals(Action.Revert, s.sample("com.unmapped", 5_000))
+        assertNull(s.activePresetId)
+    }
+
+    @Test
+    fun `restored switch to another mapped app does not recapture the baseline`() {
+        val s = switcher()
+        s.restoreActive(FloatPresets.ID_GAMING)
+        s.sample("com.bench", 0)
+        assertEquals(Action.Apply(FloatPresets.ID_BENCHMARK, captureBaseline = false), s.sample("com.bench", 2_000))
+    }
+
+    @Test
+    fun `restoring a blank id leaves the switcher inactive`() {
+        val s = switcher()
+        s.restoreActive("")
+        assertNull(s.activePresetId)
+        s.sample("com.game", 0)
+        assertEquals(Action.Apply(FloatPresets.ID_GAMING, captureBaseline = true), s.sample("com.game", 2_000))
+    }
 }

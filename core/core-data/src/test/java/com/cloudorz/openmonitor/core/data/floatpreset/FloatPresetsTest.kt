@@ -103,4 +103,17 @@ class FloatPresetsTest {
         assertNull(FloatPresets.resolveForPackage("com.b", mappings, ids))
         assertNull(FloatPresets.resolveForPackage("com.c", mappings, ids))
     }
+
+    @Test
+    fun `single preset round-trips without built-in or id filtering`() {
+        val baseline = userPreset.copy(id = "_auto_switch_baseline")
+        assertEquals(baseline, FloatPresets.decodePreset(FloatPresets.encodePreset(baseline)))
+    }
+
+    @Test
+    fun `single preset decode tolerates garbage and empty layouts`() {
+        assertNull(FloatPresets.decodePreset(null))
+        assertNull(FloatPresets.decodePreset("{not json"))
+        assertNull(FloatPresets.decodePreset(FloatPresets.encodePreset(userPreset.copy(monitors = setOf("BOGUS")))))
+    }
 }
