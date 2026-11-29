@@ -11,16 +11,15 @@ import com.cloudorz.openmonitor.core.common.PermissionManager
 import com.cloudorz.openmonitor.core.common.PrivilegeMode
 import com.cloudorz.openmonitor.core.common.SysfsReader
 import com.cloudorz.openmonitor.core.data.RefreshIntervalProvider
+import com.cloudorz.openmonitor.core.data.ScreenStateTracker
+import com.cloudorz.openmonitor.core.data.adaptivePollingFlow
 import com.cloudorz.openmonitor.core.data.battery.BatteryFrameworkMath
 import com.cloudorz.openmonitor.core.data.util.MonitorParser
 import com.cloudorz.openmonitor.core.model.monitor.MonitorSnapshot
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.isActive
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -61,6 +60,7 @@ class BasicModeSnapshotSource @Inject constructor(
     private val cpuLoadEstimator: BasicCpuLoadEstimator,
     private val gpuLoadEstimator: BasicGpuLoadEstimator,
     private val thermalStatusDataSource: ThermalStatusDataSource,
+    private val screenStateTracker: ScreenStateTracker,
 ) {
     companion object {
         private const val CPU_BASE_PATH = "/sys/devices/system/cpu"
@@ -88,16 +88,24 @@ class BasicModeSnapshotSource @Inject constructor(
             if (mode == PrivilegeMode.BASIC) tickerFlow() else flow { /* idle */ }
         }
 
-    private fun tickerFlow(): Flow<MonitorSnapshot> = flow {
-        while (currentCoroutineContext().isActive) {
-            val snap = buildSnapshot()
-            latest = snap
-            emit(snap)
-            // Reread per iteration so a settings change takes effect on the
-            // next tick without restarting the flow.
-            delay(refreshIntervalProvider.intervalMs.value)
+    /**
+     * Ticks at the user's refresh interval (fixed: min = max = default, a
+     * settings change restarts the ticker) and drops to
+     * [com.cloudorz.openmonitor.core.data.SCREEN_OFF_POLL_INTERVAL_MS] while
+     * the screen is off, resuming at once on screen-on. Widget / notification
+     * reads in between go through [latestOrBuild].
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private fun tickerFlow(): Flow<MonitorSnapshot> = refreshIntervalProvider.intervalMs
+        .flatMapLatest { intervalMs ->
+            adaptivePollingFlow(
+                minIntervalMs = intervalMs,
+                maxIntervalMs = intervalMs,
+                defaultIntervalMs = intervalMs,
+                screenOn = screenStateTracker.interactive,
+                emitter = { buildSnapshot().also { latest = it } },
+            )
         }
-    }
 
     /**
      * [latest] if it is younger than [maxAgeMs], otherwise a snapshot built

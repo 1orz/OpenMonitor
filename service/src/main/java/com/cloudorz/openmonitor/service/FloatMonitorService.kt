@@ -22,7 +22,10 @@ import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import com.cloudorz.openmonitor.core.common.PermissionManager
 import com.cloudorz.openmonitor.core.common.PrivilegeMode
+import com.cloudorz.openmonitor.core.data.ScreenStateTracker
 import com.cloudorz.openmonitor.core.data.datasource.FpsDataSource
+import com.cloudorz.openmonitor.core.data.ipc.DaemonInterest
+import com.cloudorz.openmonitor.core.data.screenAwareDelay
 import com.cloudorz.openmonitor.core.data.datasource.AggregatedMonitorDataSource
 import com.cloudorz.openmonitor.core.data.datasource.BatteryDataSource
 import com.cloudorz.openmonitor.core.data.datasource.CpuDataSource
@@ -126,6 +129,24 @@ class FloatMonitorService : LifecycleService() {
         // Matches the Android ps USER column `u<id>_a<appId>`.
         private val androidUserIdRegex = Regex("^u(\\d+)_")
 
+        /**
+         * Daemon subsystems needed for the given open overlay types. The
+         * baseline always covers the live notification (foreground app, CPU
+         * and battery temperature) and the home-screen widget pushes (CPU
+         * load, memory); only GPU, FPS and process sampling depend on which
+         * overlays are up.
+         */
+        internal fun daemonInterestFor(types: Set<String>): Set<String> = buildSet {
+            add(DaemonInterest.FOCUS)
+            add(DaemonInterest.THERMAL)
+            add(DaemonInterest.BATT)
+            add(DaemonInterest.CPU)
+            add(DaemonInterest.MEM)
+            if (TYPE_LOAD in types || TYPE_MINI in types) add(DaemonInterest.GPU)
+            if (TYPE_FPS in types || TYPE_MINI in types) add(DaemonInterest.FPS)
+            if (TYPE_PROCESS in types || TYPE_THREAD in types) add(DaemonInterest.PROC)
+        }
+
         fun startIntent(context: Context): Intent =
             Intent(context, FloatMonitorService::class.java).apply { action = ACTION_START }
 
@@ -166,6 +187,7 @@ class FloatMonitorService : LifecycleService() {
     @Inject lateinit var monitorLauncher: com.cloudorz.openmonitor.core.data.ipc.MonitorLauncher
     @Inject lateinit var monitorDataSource: com.cloudorz.openmonitor.core.data.ipc.MonitorDataSource
     @Inject lateinit var refreshIntervalProvider: com.cloudorz.openmonitor.core.data.RefreshIntervalProvider
+    @Inject lateinit var screenStateTracker: ScreenStateTracker
 
     private lateinit var floatWindowManager: FloatWindowManager
     private var restoreJob: Job? = null
@@ -800,6 +822,7 @@ class FloatMonitorService : LifecycleService() {
         restoreJob?.cancel()
         notificationJob?.cancel()
         notificationJob = null
+        daemonClient.setInterest(DaemonInterest.OWNER_FLOAT, null)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -851,7 +874,9 @@ class FloatMonitorService : LifecycleService() {
                     lastWidgetPush = now
                     pushWidgetRefresh()
                 }
-                delay(NOTIF_UPDATE_INTERVAL_MS)
+                // Screen off: neither the notification nor a widget is
+                // visible, so tick slowly until the screen comes back.
+                screenAwareDelay(NOTIF_UPDATE_INTERVAL_MS, screenStateTracker.interactive)
             }
         }
     }
@@ -934,6 +959,7 @@ class FloatMonitorService : LifecycleService() {
         dataCollectionJobs.values.forEach { it.cancel() }
         dataCollectionJobs.clear()
         floatWindowManager.removeAllWindows()
+        daemonClient.setInterest(DaemonInterest.OWNER_FLOAT, null)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -1057,6 +1083,7 @@ class FloatMonitorService : LifecycleService() {
         }
 
         saveEnabledMonitors()
+        updateDaemonInterest()
     }
 
     private fun removeMonitor(type: String) {
@@ -1083,7 +1110,18 @@ class FloatMonitorService : LifecycleService() {
         }
 
         saveEnabledMonitors()
+        updateDaemonInterest()
         stopIfNothingLeft()
+    }
+
+    /**
+     * Tell the daemon which collectors the open overlays need, so e.g. a
+     * lone CPU/load overlay doesn't keep SurfaceFlinger FPS dumps running.
+     * Merged with the main UI's declaration inside [DaemonClient.setInterest].
+     */
+    private fun updateDaemonInterest() {
+        val types = floatWindowManager.getActiveWindowIds().filter { !it.startsWith("_") }.toSet()
+        daemonClient.setInterest(DaemonInterest.OWNER_FLOAT, daemonInterestFor(types))
     }
 
     /**
@@ -1241,8 +1279,9 @@ class FloatMonitorService : LifecycleService() {
                     Log.w(TAG, "metrics collection failed", e)
                 }
                 // Reread per iteration so a settings change takes effect on the
-                // next tick without restarting the job.
-                delay(refreshIntervalProvider.intervalMs.value)
+                // next tick without restarting the job. Overlays are invisible
+                // with the screen off: slow down until it comes back on.
+                screenAwareDelay(refreshIntervalProvider.intervalMs.value, screenStateTracker.interactive)
             }
         }
     }
@@ -1403,6 +1442,7 @@ class FloatMonitorService : LifecycleService() {
         notificationJob?.cancel()
         floatWindowManager.removeAllWindows()
         dataCollectionJobs.values.forEach { it.cancel() }
+        daemonClient.setInterest(DaemonInterest.OWNER_FLOAT, null)
         super.onDestroy()
     }
 
