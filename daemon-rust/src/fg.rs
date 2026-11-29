@@ -1,9 +1,13 @@
 //! Foreground package / screen-state collector.
 //!
 //! Runs in its own thread (`om-fg`) with a 2-second cadence and is the
-//! authoritative writer of `snapshot.focus`. Detects the current foreground
-//! package via `dumpsys activity activities` (primary, filtered through
-//! [`crate::focus`] so small-window modes like PiP and OEM 分屏小窗 do not
+//! authoritative writer of `snapshot.focus` and of the screen state in
+//! [`crate::activity`]. While nobody is looking it slows to 5 s and skips
+//! the activity dump, or parks entirely when neither a client nor the
+//! battery archiver needs it (see [`activity::fg_plan`]).
+//!
+//! Detects the current foreground package via `dumpsys activity activities`
+//! (primary, filtered through [`crate::focus`] so small-window modes like PiP and OEM 分屏小窗 do not
 //! flip the reported app) or `dumpsys window displays` (fallback), and screen
 //! wakefulness via `dumpsys power`. Each dump goes through
 //! [`crate::binder::dumpsys`] (binder `dump()`, `dumpsys` fallback) with a
@@ -12,8 +16,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use crate::activity::{self, Activity, FgPlan};
+use crate::battery::BatteryController;
 use crate::binder;
 use crate::focus::{self, FocusInfo};
 use crate::snapshot::SnapshotStore;
@@ -22,15 +28,26 @@ use crate::snapshot::SnapshotStore;
 const CMD_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Spawn the foreground-detection thread. Returns immediately.
-pub fn start(store: SnapshotStore, exit: Arc<AtomicBool>) {
+pub fn start(
+    store: SnapshotStore,
+    activity: Activity,
+    battery: Option<Arc<BatteryController>>,
+    exit: Arc<AtomicBool>,
+) {
     thread::Builder::new()
         .name("om-fg".into())
-        .spawn(move || run_loop(store, exit))
+        .spawn(move || run_loop(store, activity, battery, exit))
         .expect("spawn fg thread");
 }
 
-fn run_loop(store: SnapshotStore, exit: Arc<AtomicBool>) {
-    log::info!("fg: foreground collector started, 2 s cadence");
+fn run_loop(
+    store: SnapshotStore,
+    activity: Activity,
+    battery: Option<Arc<BatteryController>>,
+    exit: Arc<AtomicBool>,
+) {
+    log::info!("fg: foreground collector started, 2 s cadence while watched");
+    let mut last_plan: Option<FgPlan> = None;
 
     loop {
         if exit.load(Ordering::Acquire) {
@@ -38,7 +55,32 @@ fn run_loop(store: SnapshotStore, exit: Arc<AtomicBool>) {
             return;
         }
 
-        let (focus_info, screen_on) = detect();
+        let battery_recording = battery.as_ref().is_some_and(|b| b.is_enabled());
+        let plan = activity::fg_plan(&activity.view(), battery_recording);
+        if last_plan != Some(plan) {
+            log::info!("fg: plan {plan:?}");
+            last_plan = Some(plan);
+        }
+
+        let (want_focus, interval) = match plan {
+            FgPlan::Park => {
+                // No client and no archiver: nothing reads screen / focus.
+                // A new client (or the battery flag, via ipc) wakes us; the
+                // timeout only re-checks the battery flag as a fallback.
+                let gen = activity.generation();
+                activity.wait_since(gen, FG_PARK_RECHECK, &exit);
+                continue;
+            }
+            FgPlan::Poll { focus, interval } => (focus, interval),
+        };
+
+        let screen_on = get_screen_on();
+        // Publish first so the sampler / fps threads react to a screen
+        // transition right away, not after the (slower) activity dump.
+        activity.set_screen_on(screen_on);
+        // With the screen off the foreground app is irrelevant (nobody sees
+        // it, the archiver's screen-off rows ignore it), so skip the dump.
+        let focus_info = if want_focus && screen_on { get_focused() } else { None };
         store.update(|d| {
             // Preserve the previous pkg/user when the activity dump is empty
             // or pure-PiP: callers (battery sampler, thread monitor, FPS)
@@ -50,23 +92,16 @@ fn run_loop(store: SnapshotStore, exit: Arc<AtomicBool>) {
             d.focus.screen_on = screen_on;
         });
 
-        // 2 s cadence — sleep in short ticks to honour the exit flag faster.
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < deadline {
-            if exit.load(Ordering::Acquire) {
-                return;
-            }
-            thread::sleep(Duration::from_millis(100));
-        }
+        // Generation taken after our own screen publish, so only *other*
+        // changes (client connect, interest, battery flag) cut the wait.
+        let gen = activity.generation();
+        activity.wait_since(gen, interval, &exit);
     }
 }
 
-/// Detect the foreground app and screen-on state.
-fn detect() -> (Option<FocusInfo>, bool) {
-    let info = get_focused();
-    let screen_on = get_screen_on();
-    (info, screen_on)
-}
+/// Upper bound on a parked `om-fg` — re-reads the battery flag in case a
+/// wake-up was missed.
+const FG_PARK_RECHECK: Duration = Duration::from_secs(30);
 
 // ── Foreground package detection ────────────────────────────────────
 

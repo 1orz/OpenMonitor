@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import com.cloudorz.openmonitor.core.common.logging.Log
 import com.cloudorz.openmonitor.core.data.RefreshIntervalProvider
+import com.cloudorz.openmonitor.core.data.ipc.DaemonClient
+import com.cloudorz.openmonitor.core.data.ipc.DaemonInterest
 import com.cloudorz.openmonitor.core.data.ipc.MonitorDataSource
 import com.cloudorz.openmonitor.core.data.repository.FpsRepository
 import com.cloudorz.openmonitor.core.model.fps.FpsThreadSample
@@ -17,6 +19,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
@@ -58,6 +62,7 @@ class FpsRecordingManager @Inject constructor(
     private val gpuDataSource: GpuDataSource,
     private val thermalDataSource: ThermalDataSource,
     private val monitorDataSource: MonitorDataSource,
+    private val daemonClient: DaemonClient,
     private val refreshIntervalProvider: RefreshIntervalProvider,
     @param:ApplicationContext private val context: Context,
 ) {
@@ -80,6 +85,25 @@ class FpsRecordingManager @Inject constructor(
     private var powerAccumulator = mutableListOf<Double>()
     private var recordingStartTime = 0L
     private val finishing = AtomicBoolean(false)
+
+    init {
+        // Each frame row stores CPU / GPU / memory / thermal / process data,
+        // so keep every daemon collector running for the whole session (from
+        // the countdown on, so the first rows aren't stale) — even when only
+        // the FPS overlay is open and the main UI is in the background.
+        // Driven by the state flow so stop / auto-stop / restart can't race
+        // each other into a stale declaration.
+        scope.launch {
+            _state.map { it != FpsRecordingState.IDLE }
+                .distinctUntilChanged()
+                .collect { active ->
+                    daemonClient.setInterest(
+                        DaemonInterest.OWNER_FPS_RECORDING,
+                        if (active) DaemonInterest.ALL else null,
+                    )
+                }
+        }
+    }
 
     fun startRecording(durationSeconds: Int) {
         if (_state.value != FpsRecordingState.IDLE) return

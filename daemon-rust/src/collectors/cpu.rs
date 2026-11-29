@@ -129,6 +129,17 @@ impl CpuReader {
         }
     }
 
+    /// Forget every delta baseline (/proc/stat ticks, time_in_state, PMU
+    /// counters), so the next [`CpuReader::sample`] behaves like the first
+    /// one (load 0, cycles -1) instead of averaging over however long the
+    /// reader was skipped — possibly hours, mostly suspended.
+    pub fn reset_baseline(&mut self) {
+        self.prev.iter_mut().for_each(|p| *p = None);
+        self.prev_tis.iter_mut().for_each(|p| *p = None);
+        self.prev_pmu.iter_mut().for_each(|p| *p = None);
+        self.prev_instant = None;
+    }
+
     pub fn sample(&mut self) -> CpuSample {
         let n_cores = crate::snapshot::CPU_CORES_MAX;
         let now = read_cpu_ticks(self.stat.as_mut(), &mut self.stat_buf, n_cores);
@@ -523,6 +534,21 @@ mod pmu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reset_baseline_forgets_every_delta() {
+        let mut r = CpuReader::open();
+        r.sample();
+        r.sample();
+        r.reset_baseline();
+        assert!(r.prev.iter().all(Option::is_none));
+        assert!(r.prev_tis.iter().all(Option::is_none));
+        assert!(r.prev_pmu.iter().all(Option::is_none));
+        assert!(r.prev_instant.is_none());
+        // The next sample is a first sample: no cycles delta for any core.
+        let s = r.sample();
+        assert!(s.cycles_per_sec.iter().all(|&c| c == -1));
+    }
 
     #[test]
     fn test_parse_cpu_ticks_indexed_by_id() {

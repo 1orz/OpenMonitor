@@ -5,6 +5,7 @@
 //!
 //! Runtime entry is `core::run_daemon`.
 
+pub mod activity;
 pub mod apk_sign;
 pub mod auth;
 pub mod battery;

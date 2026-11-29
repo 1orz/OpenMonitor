@@ -2,6 +2,7 @@ package com.cloudorz.openmonitor.core.data.ipc
 
 import android.content.Context
 import com.cloudorz.openmonitor.core.data.RefreshIntervalProvider
+import com.cloudorz.openmonitor.core.data.ScreenStateTracker
 import com.cloudorz.openmonitor.daemon.DaemonSnapshot
 import com.cloudorz.openmonitor.core.common.logging.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -36,7 +37,9 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import com.cloudorz.openmonitor.core.data.signaling.PcapRecordingResult
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -77,6 +80,7 @@ import javax.inject.Singleton
 class DaemonClient @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val refreshIntervalProvider: RefreshIntervalProvider,
+    private val screenStateTracker: ScreenStateTracker,
 ) {
 
     companion object {
@@ -177,7 +181,30 @@ class DaemonClient @Inject constructor(
     private var wantProcTop = false
     private var wantThreadsPid = 0
 
+    // Per-owner subsystem interest (see [setInterest]). Like topics it is
+    // per connection on the daemon side, so it is replayed on every connect.
+    private val interestLock = Any()
+    private val interestByOwner = HashMap<String, Set<String>>()
+    /** Effective interest last written on the current connection; `null` =
+     *  everything, which is also what a fresh connection starts with. */
+    private var sentInterest: Set<String>? = null
+
     private val json = DaemonWireJson
+
+    init {
+        // Forward screen on/off as it happens: the daemon otherwise only
+        // notices screen-on at its next (slow, screen-off) power probe, and
+        // stays at the idle cadence until then. Replayed on every connect.
+        scope.launch {
+            screenStateTracker.interactive.collect {
+                try {
+                    sendScreen()
+                } catch (e: Exception) {
+                    Log.d(TAG, "sendScreen failed (best-effort): $e")
+                }
+            }
+        }
+    }
 
     private val _snapshots = MutableSharedFlow<DaemonSnapshot>(
         replay = 1,
@@ -302,6 +329,10 @@ class DaemonClient @Inject constructor(
             // topics off, and setTopics() calls made while disconnected were
             // never delivered.
             sendTopics()
+            // Fresh connection = interested in everything; only narrow it
+            // when some owner asked to.
+            sendInterest(resetConnection = true)
+            sendScreen()
         } catch (e: IOException) {
             Log.w(TAG, "post-hello write failed: ${e.message}")
             disconnect()
@@ -851,6 +882,62 @@ class DaemonClient @Inject constructor(
                 Log.d(TAG, "setTopics failed (best-effort): $e")
             }
         }
+    }
+
+    /**
+     * Declare which daemon subsystems [owner] needs ([DaemonInterest] names),
+     * or `null` to withdraw its declaration. The daemon gets the union over
+     * all owners and skips collectors nobody needs; with no owner at all it
+     * samples everything, as before `set_interest` existed. Fire-and-forget,
+     * replayed on reconnect.
+     */
+    fun setInterest(owner: String, subsystems: Set<String>?) {
+        synchronized(interestLock) {
+            if (subsystems == null) interestByOwner.remove(owner)
+            else interestByOwner[owner] = subsystems.toSet()
+        }
+        scope.launch {
+            try {
+                sendInterest(resetConnection = false)
+            } catch (e: Exception) {
+                Log.d(TAG, "setInterest failed (best-effort): $e")
+            }
+        }
+    }
+
+    /**
+     * Write the effective interest if it differs from what this connection
+     * already has. No-op while disconnected. [resetConnection] marks a new
+     * connection, whose daemon-side state is the "everything" default.
+     */
+    @Synchronized
+    private fun sendInterest(resetConnection: Boolean) {
+        if (resetConnection) sentInterest = null
+        val out = dataOut ?: return
+        val effective = synchronized(interestLock) {
+            DaemonInterest.effective(interestByOwner.values)
+        }
+        if (effective == sentInterest) return
+        val payload = buildJsonObject {
+            put("cmd", "set_interest")
+            if (effective != null) {
+                putJsonArray("subsystems") { effective.sorted().forEach { add(it) } }
+            }
+        }
+        writeFrame(out, json.encodeToString(JsonObject.serializer(), payload))
+        sentInterest = effective
+        Log.i(TAG, "interest → ${effective ?: "all"}")
+    }
+
+    /** Write the app's current screen state. No-op while disconnected. */
+    @Synchronized
+    private fun sendScreen() {
+        val out = dataOut ?: return
+        val payload = buildJsonObject {
+            put("cmd", "set_screen")
+            put("on", screenStateTracker.interactive.value)
+        }
+        writeFrame(out, json.encodeToString(JsonObject.serializer(), payload))
     }
 
     /** Write the current desired topic flags. No-op while disconnected. */

@@ -70,6 +70,7 @@ import androidx.navigation3.ui.NavDisplay
 import com.cloudorz.openmonitor.core.common.PermissionManager
 import com.cloudorz.openmonitor.core.common.PrivilegeMode
 import com.cloudorz.openmonitor.core.data.ipc.DaemonClient
+import com.cloudorz.openmonitor.core.data.ipc.DaemonInterest
 import com.cloudorz.openmonitor.core.data.ipc.MonitorLauncher
 import com.cloudorz.openmonitor.core.data.repository.BatteryRepository
 import com.cloudorz.openmonitor.data.repository.ThemeSettingsRepository
@@ -170,6 +171,20 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    // While the UI is visible it may show any metric, so it declares interest
+    // in every daemon subsystem; once hidden it narrows to the background
+    // baseline. Not null: the connection outlives the activity, and with no
+    // declaration at all the daemon would keep sampling everything.
+    override fun onStart() {
+        super.onStart()
+        daemonClient.setInterest(DaemonInterest.OWNER_UI, DaemonInterest.ALL)
+    }
+
+    override fun onStop() {
+        daemonClient.setInterest(DaemonInterest.OWNER_UI, DaemonInterest.BACKGROUND)
+        super.onStop()
     }
 }
 

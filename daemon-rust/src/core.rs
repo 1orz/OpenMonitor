@@ -7,6 +7,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::activity::Activity;
 use crate::auth::AuthConfig;
 use crate::battery::BatteryController;
 use crate::ipc;
@@ -37,10 +38,17 @@ pub fn run_daemon(mode: LaunchMode, config: DaemonConfig) -> Result<(), DaemonEr
     let topics = TopicStore::new();
     let exit_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
 
-    crate::collectors::start_sampler(store.clone(), topics.clone(), exit_flag.clone());
-    crate::collectors::start_proc_sampler(store.clone(), topics.clone(), exit_flag.clone());
-    crate::fg::start(store.clone(), exit_flag.clone());
-    crate::fps::start(store.clone(), exit_flag.clone());
+    // Who is connected / is the screen on — collectors slow down or park
+    // while nobody is looking (see crate::activity).
+    let activity = Activity::new();
+    // Created before the collectors: `om-fg` keeps probing focus for the
+    // archiver's per-app rows while recording, even with no client.
+    let battery_ctrl = config.data_dir.clone().map(BatteryController::new);
+
+    crate::collectors::start_sampler(store.clone(), topics.clone(), activity.clone(), exit_flag.clone());
+    crate::collectors::start_proc_sampler(store.clone(), topics.clone(), activity.clone(), exit_flag.clone());
+    crate::fg::start(store.clone(), activity.clone(), battery_ctrl.clone(), exit_flag.clone());
+    crate::fps::start(store.clone(), activity.clone(), exit_flag.clone());
     if mode == LaunchMode::Libsu {
         // Modem stream: our DCI client connects to the vendor diag-router,
         // sends the activation sequence (SWITCH_LOGGING + DCI register +
@@ -53,15 +61,13 @@ pub fn run_daemon(mode: LaunchMode, config: DaemonConfig) -> Result<(), DaemonEr
         crate::diag_dci::start(exit_flag.clone());
     }
     crate::events::start();
-    let battery_ctrl = if let Some(data_dir) = config.data_dir.clone() {
-        let ctrl = BatteryController::new(data_dir.clone());
-        crate::battery::start(ctrl.clone(), store.clone(), exit_flag.clone());
-        crate::logtap::start(data_dir, exit_flag.clone());
-        Some(ctrl)
-    } else {
-        log::warn!("run_daemon: no data_dir; battery + logtap disabled");
-        None
-    };
+    match (&battery_ctrl, config.data_dir.clone()) {
+        (Some(ctrl), Some(data_dir)) => {
+            crate::battery::start(ctrl.clone(), store.clone(), exit_flag.clone());
+            crate::logtap::start(data_dir, exit_flag.clone());
+        }
+        _ => log::warn!("run_daemon: no data_dir; battery + logtap disabled"),
+    }
 
     println!("openmonitor-daemon: tcp 127.0.0.1:{}", ipc::TCP_PORT);
 
@@ -88,7 +94,7 @@ pub fn run_daemon(mode: LaunchMode, config: DaemonConfig) -> Result<(), DaemonEr
     let auth_cfg = AuthConfig::from_build();
 
     let watchdog = Watchdog::new();
-    ipc::serve(auth_cfg, store, topics, battery_ctrl, config.data_dir, info, watchdog, exit_flag)
+    ipc::serve(auth_cfg, store, topics, activity, battery_ctrl, config.data_dir, info, watchdog, exit_flag)
         .map_err(DaemonError::Ipc)?;
 
     log::info!("run_daemon: clean shutdown");

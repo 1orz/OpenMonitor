@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
+use crate::activity::{interest, Activity};
 use crate::snapshot::{ProcEntry, SnapshotStore, ThreadEntry, TopicStore};
 
 /// Cap on the streamed `proc_top` list. This feeds BOTH the full process
@@ -31,7 +32,7 @@ const TOP_N: usize = 200;
 const PROC_SAMPLE_INTERVAL: Duration = Duration::from_millis(1000);
 const THREAD_DELTA_INTERVAL: Duration = Duration::from_millis(300);
 
-pub fn run(store: SnapshotStore, topics: TopicStore, exit_flag: Arc<AtomicBool>) {
+pub fn run(store: SnapshotStore, topics: TopicStore, activity: Activity, exit_flag: Arc<AtomicBool>) {
     // Previous tick's CPU ticks per pid, so we can compute `cpu_pct_x10` as
     // a delta across the whole sampling interval rather than a raw count.
     let mut prev_cpu: HashMap<i32, u64> = HashMap::new();
@@ -39,15 +40,29 @@ pub fn run(store: SnapshotStore, topics: TopicStore, exit_flag: Arc<AtomicBool>)
     let ncpu = num_online_cpus().max(1) as u64;
 
     while !exit_flag.load(Ordering::Acquire) {
-        if !topics.any_active() {
-            // Park indefinitely until a `set_topics` call wakes us. Worst case
-            // we miss an exit signal by up to 2 s, which is fine for shutdown.
+        // Topics are daemon-global and outlive the connection that set
+        // them, so also park while nobody is looking (no client / screen
+        // off) or no client declared interest in process data.
+        let gen = activity.generation();
+        let looking = activity.view().active_for(interest::PROC);
+        if !topics.any_active() || !looking {
             store.update(|snap| {
                 snap.procs.top.clear();
                 snap.procs.threads.clear();
                 snap.procs.threads_of = 0;
             });
-            let _ = topics.wait_for_change(Duration::from_secs(2));
+            if looking {
+                // Park until a `set_topics` call wakes us. Worst case we miss
+                // an exit signal by up to 2 s, which is fine for shutdown.
+                let _ = topics.wait_for_change(Duration::from_secs(2));
+            } else {
+                // Client / screen / interest changes wake us; topic changes
+                // are picked up on the next slice.
+                let _ = activity.wait_since(gen, Duration::from_secs(2), &exit_flag);
+            }
+            // Fresh CPU deltas after a pause, not one spanning the gap.
+            prev_cpu.clear();
+            prev_total_ticks = 0;
             continue;
         }
 

@@ -33,6 +33,8 @@
 //!   { "cmd": "watchdog_start" / "watchdog_stop" / "watchdog_status" }
 //!   { "cmd": "set_topics",  "thermal_zones": bool?, "proc_top": bool?,
 //!                            "threads_pid": N? }
+//!   { "cmd": "set_interest", "subsystems": ["fps", "cpu", ...]? }
+//!   { "cmd": "set_screen", "on": bool }
 //!   { "cmd": "proc_list" / "proc_detail" / "proc_threads" / "proc_kill" }
 //!   { "cmd": "set_battery_recording" / "get_battery_recording"
 //!     / "clear_battery_history" }
@@ -43,6 +45,20 @@
 //!
 //! Daemon replies are unchanged: `pong`, `snapshot`, `watchdog_status`,
 //! `response`, `error`.
+//!
+//! `set_interest` (optional, no reply) narrows which collectors this
+//! connection needs: `cpu`, `gpu`, `mem`, `batt`, `thermal`, `fps`,
+//! `focus`, `proc`. A connection that never sends it — or sends it without
+//! `subsystems` — counts as interested in everything, as before; unknown
+//! names are ignored. Subsystems no connected client wants are skipped, and
+//! with no client or the screen off the collectors slow down or park (see
+//! [`crate::activity`]).
+//!
+//! `set_screen` (optional, no reply) is the app forwarding its own
+//! `ACTION_SCREEN_ON/OFF` broadcast. `om-fg` only probes `dumpsys power`
+//! every few seconds while the screen is off, so without this hint the
+//! collectors would stay in their idle cadence for up to that long after
+//! the user turns the screen back on.
 
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
@@ -53,6 +69,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::activity::{self, Activity};
 use crate::auth::{AuthConfig, FAIL_PROTOCOL, FAIL_REJECTED};
 use crate::battery::BatteryController;
 use crate::diag::json as diag_json;
@@ -236,6 +253,7 @@ pub fn serve(
     auth_cfg: AuthConfig,
     store: SnapshotStore,
     topics: TopicStore,
+    activity: Activity,
     battery_ctrl: Option<Arc<BatteryController>>,
     data_dir: Option<std::path::PathBuf>,
     info: DaemonInfo,
@@ -293,6 +311,7 @@ pub fn serve(
                 let _ = stream.set_nonblocking(false);
                 let store = store.clone();
                 let topics = topics.clone();
+                let activity = activity.clone();
                 let battery = battery_ctrl.clone();
                 let data_dir = data_dir.clone();
                 let exit = exit_flag.clone();
@@ -300,7 +319,7 @@ pub fn serve(
                 let wd = watchdog.clone();
                 if let Err(e) = thread::Builder::new()
                     .name(format!("om-conn-{id}"))
-                    .spawn(move || handle_tcp(id, stream, pending, rejection, store, topics, battery, data_dir, info, wd, exit))
+                    .spawn(move || handle_tcp(id, stream, pending, rejection, store, topics, activity, battery, data_dir, info, wd, exit))
                 {
                     log::error!("conn#{id}: spawn connection thread failed: {e}");
                 }
@@ -316,6 +335,8 @@ pub fn serve(
     }
 
     log::info!("ipc: exit flag set, stopping listener");
+    // Wake parked collectors so they observe the exit flag promptly.
+    activity.notify();
     Ok(())
 }
 
@@ -350,6 +371,7 @@ fn handle_tcp(
     rejection: Option<String>,
     store: SnapshotStore,
     topics: TopicStore,
+    activity: Activity,
     battery_ctrl: Option<Arc<BatteryController>>,
     data_dir: Option<std::path::PathBuf>,
     info: DaemonInfo,
@@ -397,7 +419,7 @@ fn handle_tcp(
     // pump scheduled snapshot pushes. Mirrors the v5 UDS code path.
     let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
 
-    handle_connection_inner(id, stream, store, topics, battery_ctrl, data_dir, info, watchdog, exit_flag);
+    handle_connection_inner(id, stream, store, topics, activity, battery_ctrl, data_dir, info, watchdog, exit_flag);
 }
 
 /// Read the client's `hello` and check its protocol version. Returns a
@@ -461,6 +483,7 @@ fn handle_connection_inner<S: Read + Write>(
     stream: S,
     store: SnapshotStore,
     topics: TopicStore,
+    activity: Activity,
     battery_ctrl: Option<Arc<BatteryController>>,
     data_dir: Option<std::path::PathBuf>,
     info: DaemonInfo,
@@ -468,6 +491,11 @@ fn handle_connection_inner<S: Read + Write>(
     exit_flag: Arc<AtomicBool>,
 ) {
     let _ = info; // identity already sent in caller
+
+    // Counts as a watching client (interested in everything) until it
+    // disconnects or narrows its interest; dropping the guard wakes the
+    // collectors so they can slow down again.
+    let _client = activity.register(id);
 
     // Any write error (incl. the post-auth write timeout) may have left a
     // partial frame on the wire, so it is fatal for the whole connection;
@@ -541,6 +569,7 @@ fn handle_connection_inner<S: Read + Write>(
                         log::info!("conn#{id}: exit requested");
                         let _ = write_json(&mut stream, &DaemonFrame::Pong);
                         exit_flag.store(true, Ordering::Release);
+                        activity.notify();
                         break;
                     }
                     ClientCmd::SetTopics { thermal_zones, proc_top, threads_pid } => {
@@ -561,6 +590,21 @@ fn handle_connection_inner<S: Read + Write>(
                             if prev != v {
                                 log::info!("conn#{id}: topic threads_pid {prev} → {v}");
                             }
+                        }
+                    }
+                    ClientCmd::SetInterest { subsystems } => {
+                        let (mask, unknown) = activity::interest::parse(subsystems.as_deref());
+                        if !unknown.is_empty() {
+                            log::info!("conn#{id}: set_interest ignoring unknown {unknown:?}");
+                        }
+                        log::info!("conn#{id}: interest {subsystems:?} → {mask:#x}");
+                        activity.set_interest(id, mask);
+                    }
+                    ClientCmd::SetScreen { on } => {
+                        // Wakes the waiting collectors on a real transition;
+                        // om-fg's next power probe confirms or corrects it.
+                        if activity.set_screen_on(on) != on {
+                            log::info!("conn#{id}: screen_on={on} (client hint)");
                         }
                     }
                     ClientCmd::ProcList { id: req_id, filter, sort, limit } => {
@@ -587,7 +631,11 @@ fn handle_connection_inner<S: Read + Write>(
                     }
                     ClientCmd::SetBatteryRecording { enabled } => {
                         match &battery_ctrl {
-                            Some(ctrl) => { ctrl.set_enabled(enabled); }
+                            Some(ctrl) => {
+                                ctrl.set_enabled(enabled);
+                                // om-fg keeps probing focus for the archiver.
+                                activity.notify();
+                            }
                             None => log::warn!(
                                 "conn#{id}: set_battery_recording ignored — no data_dir"
                             ),
@@ -1228,6 +1276,16 @@ enum ClientCmd {
         #[serde(default)]
         threads_pid: Option<i32>,
     },
+    /// Which collectors this connection needs (see [`crate::activity`]).
+    /// Absent `subsystems` resets to "everything".
+    SetInterest {
+        #[serde(default)]
+        subsystems: Option<Vec<String>>,
+    },
+    /// Screen interactivity as seen by the app (see module docs).
+    SetScreen {
+        on: bool,
+    },
     ProcList {
         #[serde(default)]
         id: Option<u64>,
@@ -1504,6 +1562,35 @@ mod tests {
         // Second frame was already buffered by the same read.
         assert_eq!(r.next_frame(&mut s).unwrap().unwrap(), &b[4..]);
         assert!(is_pending(&r.next_frame(&mut s)));
+    }
+
+    #[test]
+    fn set_interest_parses_with_and_without_subsystems() {
+        let cmd: ClientCmd =
+            serde_json::from_str(r#"{"cmd":"set_interest","subsystems":["fps","cpu"]}"#).unwrap();
+        match cmd {
+            ClientCmd::SetInterest { subsystems } => {
+                let (mask, _) = activity::interest::parse(subsystems.as_deref());
+                assert_eq!(mask, activity::interest::FPS | activity::interest::CPU);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        // No field → everything (backward-compatible default).
+        let cmd: ClientCmd = serde_json::from_str(r#"{"cmd":"set_interest"}"#).unwrap();
+        match cmd {
+            ClientCmd::SetInterest { subsystems } => {
+                assert_eq!(activity::interest::parse(subsystems.as_deref()).0, activity::interest::ALL);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn set_screen_parses() {
+        let cmd: ClientCmd = serde_json::from_str(r#"{"cmd":"set_screen","on":false}"#).unwrap();
+        assert!(matches!(cmd, ClientCmd::SetScreen { on: false }));
+        let cmd: ClientCmd = serde_json::from_str(r#"{"cmd":"set_screen","on":true}"#).unwrap();
+        assert!(matches!(cmd, ClientCmd::SetScreen { on: true }));
     }
 
     #[test]
