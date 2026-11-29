@@ -1,9 +1,9 @@
 package com.cloudorz.openmonitor.core.data.alert
 
+import android.os.SystemClock
 import com.cloudorz.openmonitor.core.common.SysfsReader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -11,8 +11,9 @@ import javax.inject.Singleton
  * Detects CPU frequency capping: thermal-engine / perf HALs throttle by
  * lowering a policy's `scaling_max_freq` below its hardware
  * `cpuinfo_max_freq`. Both nodes are world-readable on stock kernels, so
- * this works in BASIC mode too; a direct read is tried first and
- * [SysfsReader] (shell / daemon) is the fallback.
+ * this works in BASIC mode too. All reads go through [SysfsReader], which
+ * reads directly in BASIC mode (caching denied paths) and via the shell /
+ * daemon in privileged modes to avoid SELinux audit spam.
  */
 @Singleton
 class CpuThrottleReader @Inject constructor(
@@ -20,8 +21,12 @@ class CpuThrottleReader @Inject constructor(
 ) {
     /** policy index → cpuinfo_max_freq (kHz); immutable, read once. */
     @Volatile private var hardwareMax: Map<Int, Long>? = null
-    /** Probe attempts that found no policy; stop retrying after a few. */
-    @Volatile private var failedProbes = 0
+    /**
+     * [SystemClock.elapsedRealtime] of the last probe that found no policy;
+     * re-probed at most every [PROBE_RETRY_MS] so a mode switch (e.g. the
+     * daemon finishing startup, or BASIC → ROOT) is eventually picked up.
+     */
+    @Volatile private var lastFailedProbeAt = 0L
 
     /**
      * Lowest `scaling_max_freq / cpuinfo_max_freq` across all policies, in
@@ -29,12 +34,17 @@ class CpuThrottleReader @Inject constructor(
      */
     suspend fun minCapPercent(): Double? = withContext(Dispatchers.IO) {
         val hw = hardwareMax ?: run {
-            if (failedProbes >= MAX_FAILED_PROBES) return@withContext null
-            loadHardwareMax().also { if (it.isNotEmpty()) hardwareMax = it else failedProbes++ }
+            val now = SystemClock.elapsedRealtime()
+            if (lastFailedProbeAt != 0L && now - lastFailedProbeAt < PROBE_RETRY_MS) {
+                return@withContext null
+            }
+            loadHardwareMax().also {
+                if (it.isNotEmpty()) hardwareMax = it else lastFailedProbeAt = now
+            }
         }
         if (hw.isEmpty()) return@withContext null
         val caps = hw.mapNotNull { (policy, maxKhz) ->
-            val scalingMax = readLong("$CPUFREQ_BASE/policy$policy/scaling_max_freq") ?: return@mapNotNull null
+            val scalingMax = sysfsReader.readLong("$CPUFREQ_BASE/policy$policy/scaling_max_freq") ?: return@mapNotNull null
             scalingMax to maxKhz
         }
         CpuThrottleMath.minCapPercent(caps)
@@ -43,25 +53,16 @@ class CpuThrottleReader @Inject constructor(
     private suspend fun loadHardwareMax(): Map<Int, Long> {
         val result = LinkedHashMap<Int, Long>()
         for (policy in 0 until MAX_POLICIES) {
-            val max = readLong("$CPUFREQ_BASE/policy$policy/cpuinfo_max_freq") ?: continue
+            val max = sysfsReader.readLong("$CPUFREQ_BASE/policy$policy/cpuinfo_max_freq") ?: continue
             if (max > 0L) result[policy] = max
         }
         return result
     }
 
-    private suspend fun readLong(path: String): Long? {
-        val direct = try {
-            File(path).takeIf { it.canRead() }?.readText()?.trim()?.toLongOrNull()
-        } catch (_: Exception) {
-            null
-        }
-        return direct ?: sysfsReader.readLong(path)
-    }
-
     private companion object {
         const val CPUFREQ_BASE = "/sys/devices/system/cpu/cpufreq"
         const val MAX_POLICIES = 10
-        const val MAX_FAILED_PROBES = 3
+        const val PROBE_RETRY_MS = 60_000L
     }
 }
 
