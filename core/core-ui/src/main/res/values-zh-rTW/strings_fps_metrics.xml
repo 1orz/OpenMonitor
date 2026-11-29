@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fps_stat_smoothness_at_least">≥%1$s FPS</string>
+    <string name="fps_stat_per_10min">%1$s /10分鐘</string>
+    <string name="fps_stat_jank_per_hour">卡頓/小時</string>
+    <string name="fps_stat_big_jank_per_hour">嚴重卡頓/小時</string>
+    <string name="fps_stat_stutter">卡頓率</string>
+    <string name="fps_stat_stutter_unit">卡頓時長佔比</string>
+    <string name="fps_stat_target_fps">目標幀率</string>
+    <string name="fps_stat_fps_per_watt">FPS/W</string>
+    <string name="fps_stat_frames_analyzed">幀數</string>
+    <string name="fps_stat_frame_time_based">按幀耗時</string>
+    <string name="fps_metrics_definition">卡頓(Jank)：幀耗時 &gt; 前三幀平均耗時的 2 倍，且 &gt; 83.3 ms（兩幀電影幀）；嚴重卡頓(BigJank)：條件相同但 &gt; 125 ms（三幀電影幀）。嚴重卡頓同時計入卡頓。卡頓率 = 卡頓幀耗時佔總幀耗時的比例。流暢 = 不低於目標幀率的 0.75 倍。</string>
+    <string name="fps_metrics_counter_source">此記錄沒有逐幀資料：卡頓次數來自守護程序的即時計數，卡頓率不可用。</string>
+</resources>
