@@ -14,15 +14,16 @@ val releaseSigning = rootProject.extra["openmonitor.releaseSigning"] as Map<Stri
 
 val featureKeyAttestation = providers.gradleProperty("feature.keyAttestation").orNull?.toBoolean() != false
 
-// Kotlin 2.4.0 emits class-metadata version 2.4.0, but the newest released
-// Hilt/Dagger (2.59.2) bundles kotlin-metadata-jvm 2.2.20, whose strict reader
-// caps at 2.3.0 — so the Hilt aggregating javac task (hiltJavaCompileRelease)
-// throws "Provided Metadata instance has version 2.4.0…". Force the metadata
-// reader forward to 2.4.0 (ships with Kotlin 2.4.0) so it can read our own
-// compiled classes. Drop this once Hilt ships Kotlin 2.4.0 support.
+// Kotlin 2.4.x emits class-metadata version 2.4.0. Hilt/Dagger 2.59.2 bundled
+// kotlin-metadata-jvm 2.2.20, whose strict reader caps at 2.3.0, so the Hilt
+// aggregating javac task (hiltJavaCompileRelease) threw "Provided Metadata
+// instance has version 2.4.0…". Dagger 2.60 moved to Kotlin 2.3.21, whose
+// reader should accept 2.4.x metadata, but keep the reader pinned to the
+// compiler version until a build without the pin is confirmed green. Bump
+// together with `kotlin` in libs.versions.toml.
 configurations.all {
     resolutionStrategy {
-        force("org.jetbrains.kotlin:kotlin-metadata-jvm:2.4.0")
+        force("org.jetbrains.kotlin:kotlin-metadata-jvm:2.4.21")
     }
 }
 

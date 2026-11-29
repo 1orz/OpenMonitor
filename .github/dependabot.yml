@@ -1,6 +1,10 @@
 version: 2
 updates:
   # Gradle dependencies (uses libs.versions.toml)
+  #
+  # Split into groups of versions that must move together, so one risky
+  # bump (e.g. a Compose BOM that raises compileSdk) doesn't hold back an
+  # otherwise safe batch. A dependency joins the FIRST group it matches.
   - package-ecosystem: "gradle"
     directory: "/"
     schedule:
@@ -8,8 +12,40 @@ updates:
     labels:
       - "dependencies"
     groups:
-      gradle:
+      # Kotlin compiler + compiler plugins + KSP, and the kotlin-metadata-jvm
+      # pin in app/build.gradle.kts (must equal the `kotlin` version).
+      kotlin-toolchain:
+        patterns:
+          - "org.jetbrains.kotlin*"
+          - "com.google.devtools.ksp*"
+        exclude-patterns:
+          - "org.jetbrains.kotlinx*"
+      # AGP + Gradle wrapper (AGP sets the minimum Gradle version).
+      android-build:
+        patterns:
+          - "com.android.*"
+          - "gradle-wrapper"
+          - "org.mozilla.rust-android-gradle*"
+      # Compose BOM and the third-party Compose libraries that drag a
+      # Compose / Material3 version in with them.
+      compose:
+        patterns:
+          - "androidx.compose*"
+          - "com.patrykandpatrick.vico*"
+          - "com.materialkolor*"
+          - "com.mikepenz*"
+      dagger-hilt:
+        patterns:
+          - "com.google.dagger*"
+      androidx:
+        patterns:
+          - "androidx.*"
+      # Everything else: batch minor/patch; majors get their own PR.
+      misc:
         patterns: [ "*" ]
+        update-types:
+          - "minor"
+          - "patch"
 
   # GitHub Actions
   - package-ecosystem: "github-actions"

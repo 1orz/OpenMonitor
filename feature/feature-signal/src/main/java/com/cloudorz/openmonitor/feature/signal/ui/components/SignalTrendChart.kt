@@ -53,7 +53,8 @@ import kotlin.math.ceil
  *   x-values shift left and points slide off the left edge naturally —
  *   we re-emit the model on every series update with shifted x's
  *   instead of scrolling the viewport.
- * - **No transition animation** — `animationSpec = null, animateIn = false`
+ * - **No transition animation** — `animationSpec = null,
+ *   initialAnimationSpec = null`
  *   on the chart host means new points appear instantly at their final
  *   (x, y) instead of growing from the baseline.
  * - **Area fill below the line** — `splitY` returns `yMin` so the gradient
@@ -198,7 +199,8 @@ fun SignalTrendChart(
             modelProducer = modelProducer,
             scrollState = scrollState,
             animationSpec = null,
-            animateIn = false,
+            // Vico 3.3 replaced `animateIn = false` with a null initial spec.
+            initialAnimationSpec = null,
             modifier = Modifier.fillMaxWidth().height(height),
         )
     }
