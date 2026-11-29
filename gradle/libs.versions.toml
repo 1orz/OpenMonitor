@@ -27,7 +27,7 @@ rustAndroidGradle = "0.9.6"
 bouncycastle = "1.84"
 guava = "33.6.0-android"
 cbor = "0.9"
-hiddenApiBypass = "6.1"
+hiddenApiBypass = "6.2"
 
 [libraries]
 # Kotlin & Coroutines
