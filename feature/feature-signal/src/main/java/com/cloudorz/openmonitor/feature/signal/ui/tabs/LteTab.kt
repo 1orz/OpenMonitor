@@ -200,6 +200,7 @@ fun LteTab(
                 channels = lteChannels,
                 capability = capability,
                 syntheticPrimaryOnly = lteCaSynthetic,
+                fromFramework = augmentation?.fromFramework == true,
             )
         }
         item { Spacer(Modifier.height(8.dp)) }
@@ -304,6 +305,13 @@ private fun servingConfigItems(
         (serving.bandWidth?.takeIf { it > 0 }?.let { (it / 1000).toString() } ?: placeholder)
     items += stringResource(R.string.signal_field_nr_freq_range) to nrFreqRangeLabel(augmentation, placeholder)
     items += stringResource(R.string.signal_field_nr_state) to (augmentation?.nrState ?: placeholder)
+    augmentation?.endcAvailable?.let { endc ->
+        items += stringResource(R.string.signal_basic_field_endc) to
+            stringResource(if (endc) R.string.signal_basic_value_yes else R.string.signal_basic_value_no)
+    }
+    augmentation?.displayOverride?.let { label ->
+        items += stringResource(R.string.signal_basic_field_display_network) to label
+    }
     return items
 }
 

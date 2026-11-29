@@ -14,6 +14,8 @@ data class GpuInfo(
     val minFreqMHz: Long = 0,
     val maxFreqMHz: Long = 0,
     val loadPercent: Double = 0.0,
+    /** True when [loadPercent] is a BASIC-mode estimate (GPU headroom / best-effort sysfs). */
+    val isLoadEstimated: Boolean = false,
     val memoryUsedMB: Long = 0,
     val memoryTotalMB: Long = 0,
     val governor: String = "",

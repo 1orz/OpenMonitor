@@ -6,7 +6,6 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import com.cloudorz.openmonitor.core.common.logging.Log
 import com.cloudorz.openmonitor.core.data.ipc.DaemonClient
-import com.cloudorz.openmonitor.core.data.ipc.MonitorDataSource
 import com.cloudorz.openmonitor.core.data.ipc.MonitorSnapshotAdapter
 import com.cloudorz.openmonitor.core.data.util.MonitorParser
 import com.cloudorz.openmonitor.core.model.monitor.MonitorSnapshot
@@ -17,7 +16,7 @@ import javax.inject.Singleton
 @Singleton
 class AggregatedMonitorDataSource @Inject constructor(
     private val daemonClient: DaemonClient,
-    private val monitorDataSource: MonitorDataSource,
+    private val basicModeSnapshotSource: BasicModeSnapshotSource,
     @param:ApplicationContext private val context: Context,
 ) {
     companion object {
@@ -43,16 +42,23 @@ class AggregatedMonitorDataSource @Inject constructor(
             }
         }
 
-        // BASIC fallback (no daemon): the CPU / GPU sysfs paths we used to
-        // poll are blocked by SELinux on Android 13+ without a helper, so
-        // they'd just log denial every tick. Reuse whatever the most recent
-        // daemon snapshot already gave us (via MonitorDataSource), and fall
-        // back to the Android framework APIs that still work (battery
-        // current). Missing fields render as "needs root / Shizuku" hints.
-        val latest = monitorDataSource.latestSnapshot()
+        // No daemon (BASIC, or a privileged mode mid-launch): use the
+        // framework-API snapshot from BasicModeSnapshotSource (battery,
+        // memory, cpu-freq + load estimate, GPU estimate, thermal status /
+        // headroom) — the ticker's latest frame if fresh, else built on
+        // demand (widget / notification refresh with no UI subscribed) —
+        // rather than a stale daemon frame or a mostly-null object.
+        val latest = runCatching { basicModeSnapshotSource.latestOrBuild() }
+            .onFailure { Log.d(TAG, "basic snapshot failed", it) }
+            .getOrNull()
+        if (latest != null) {
+            return if (latest.batteryCurrentMa == null || latest.batteryCurrentMa == 0) {
+                latest.copy(batteryCurrentMa = getBatteryCurrentFromApi(), fpsData = null)
+            } else {
+                latest.copy(fpsData = null)
+            }
+        }
         return MonitorSnapshot(
-            cpuTempCelsius = latest?.cpuTempCelsius,
-            gpuTempCelsius = latest?.gpuTempCelsius,
             batteryCurrentMa = getBatteryCurrentFromApi(),
             fpsData = null,
         )

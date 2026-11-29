@@ -185,6 +185,7 @@ fun NrTab(
                 channels = nrChannels,
                 capability = capability,
                 syntheticPrimaryOnly = nrCaSynthetic,
+                fromFramework = augmentation?.fromFramework == true,
             )
         }
         item { Spacer(Modifier.height(8.dp)) }

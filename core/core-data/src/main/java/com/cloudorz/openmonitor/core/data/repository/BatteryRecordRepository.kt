@@ -1,5 +1,6 @@
 package com.cloudorz.openmonitor.core.data.repository
 
+import com.cloudorz.openmonitor.core.data.battery.AppBatteryRecorder
 import com.cloudorz.openmonitor.core.data.battery.AppUsageAggregate
 import com.cloudorz.openmonitor.core.data.battery.BatteryCsvDataSource
 import com.cloudorz.openmonitor.core.data.datasource.AppInfoResolver
@@ -26,6 +27,7 @@ class BatteryRecordRepository @Inject constructor(
     private val csvDataSource: BatteryCsvDataSource,
     private val appInfoResolver: AppInfoResolver,
     private val daemonClient: DaemonClient,
+    private val appBatteryRecorder: AppBatteryRecorder,
 ) {
     /** Chart-ready points for `[startMs, endMs]`. Re-emits every time the daemon appends. */
     fun getRecordsForChart(startMs: Long, endMs: Long): Flow<List<BatteryChartPoint>> =
@@ -53,7 +55,13 @@ class BatteryRecordRepository @Inject constructor(
      * while recording is enabled — the daemon's sampler will drop its
      * current writer on the next tick and open a fresh segment.
      */
-    suspend fun clearHistory(): Int = daemonClient.clearBatteryHistory()
+    suspend fun clearHistory(): Int =
+        if (daemonClient.connected.value) {
+            daemonClient.clearBatteryHistory()
+        } else {
+            // BASIC: the segments were written by the app itself.
+            appBatteryRecorder.clearLocalHistory()
+        }
 
     private fun toEntry(aggregate: AppUsageAggregate): AppUsageEntry {
         val baseLabel = appInfoResolver

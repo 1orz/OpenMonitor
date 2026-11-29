@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="signal_basic_ca_framework_note">システム API による推定 — キャリア数と帯域幅は Android API から取得。キャリアごとの PCI / バンドはモデムが報告した場合のみ表示</string>
+    <string name="signal_basic_field_endc">EN-DC (5G NSA)</string>
+    <string name="signal_basic_field_display_network">ネットワークアイコン</string>
+    <string name="signal_basic_value_yes">はい</string>
+    <string name="signal_basic_value_no">いいえ</string>
+</resources>

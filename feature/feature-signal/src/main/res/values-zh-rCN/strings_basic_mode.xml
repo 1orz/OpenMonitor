@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="signal_basic_ca_framework_note">系统接口估算 — 载波数量与带宽来自 Android API，单载波 PCI / 频段仅在基带上报时显示</string>
+    <string name="signal_basic_field_endc">EN-DC (5G NSA)</string>
+    <string name="signal_basic_field_display_network">网络图标</string>
+    <string name="signal_basic_value_yes">是</string>
+    <string name="signal_basic_value_no">否</string>
+</resources>

@@ -3,11 +3,15 @@ package com.cloudorz.openmonitor.core.data.datasource
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.hardware.display.DisplayManager
 import android.os.BatteryManager
+import android.os.Build
+import android.view.Display
 import com.cloudorz.openmonitor.core.common.PermissionManager
 import com.cloudorz.openmonitor.core.common.PrivilegeMode
 import com.cloudorz.openmonitor.core.common.SysfsReader
 import com.cloudorz.openmonitor.core.data.RefreshIntervalProvider
+import com.cloudorz.openmonitor.core.data.battery.BatteryFrameworkMath
 import com.cloudorz.openmonitor.core.data.util.MonitorParser
 import com.cloudorz.openmonitor.core.model.monitor.MonitorSnapshot
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -31,10 +35,17 @@ import javax.inject.Singleton
  *  - `cpufreq/scaling_cur_freq` (world-readable on every Android we care about)
  *    → per-core current frequency in MHz
  *  - `/proc/meminfo` via [MemoryDataSource] → memory + swap totals
+ *  - [BasicCpuLoadEstimator] → per-core load *estimate* (cpuidle residency,
+ *    else cur/max frequency ratio); flagged via `cpuLoadEstimated`
+ *  - [BasicGpuLoadEstimator] → GPU load estimate (API 36 GPU headroom, else
+ *    any world-readable vendor sysfs node); flagged via `gpuLoadEstimated`
+ *  - [ThermalStatusDataSource] → PowerManager throttling status + headroom
+ *  - `DisplayManager` → live panel refresh rate
+ *  - `EXTRA_CYCLE_COUNT` (API 34+) / `BATTERY_PROPERTY_CHARGE_COUNTER`
  *
- * Fields the kernel only exposes to root (per-core CPU load via `/proc/stat`,
- * GPU load / freq, thermal zones, top processes) stay null — the cards render
- * "0 / N/A" rather than fight SELinux.
+ * Fields with no public replacement (exact `/proc/stat` load, thermal-zone
+ * °C, top processes) stay null — the cards render "N/A" or the framework
+ * substitute rather than fight SELinux.
  *
  * Only ticks while [PermissionManager.currentMode] is [PrivilegeMode.BASIC];
  * the flow returns `emptyFlow` in privileged modes so it never collides with
@@ -47,6 +58,9 @@ class BasicModeSnapshotSource @Inject constructor(
     private val sysfsReader: SysfsReader,
     private val permissionManager: PermissionManager,
     private val refreshIntervalProvider: RefreshIntervalProvider,
+    private val cpuLoadEstimator: BasicCpuLoadEstimator,
+    private val gpuLoadEstimator: BasicGpuLoadEstimator,
+    private val thermalStatusDataSource: ThermalStatusDataSource,
 ) {
     companion object {
         private const val CPU_BASE_PATH = "/sys/devices/system/cpu"
@@ -56,6 +70,18 @@ class BasicModeSnapshotSource @Inject constructor(
         context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
     }
 
+    private val displayManager: DisplayManager? by lazy {
+        context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+    }
+
+    /**
+     * Most recent synthetic snapshot. Lets one-shot readers
+     * ([com.cloudorz.openmonitor.core.data.ipc.MonitorDataSource.latestSnapshot])
+     * see BASIC data instead of null when there is no daemon.
+     */
+    @Volatile var latest: MonitorSnapshot? = null
+        private set
+
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val snapshots: Flow<MonitorSnapshot> = permissionManager.currentMode
         .flatMapLatest { mode ->
@@ -64,11 +90,23 @@ class BasicModeSnapshotSource @Inject constructor(
 
     private fun tickerFlow(): Flow<MonitorSnapshot> = flow {
         while (currentCoroutineContext().isActive) {
-            emit(buildSnapshot())
+            val snap = buildSnapshot()
+            latest = snap
+            emit(snap)
             // Reread per iteration so a settings change takes effect on the
             // next tick without restarting the flow.
             delay(refreshIntervalProvider.intervalMs.value)
         }
+    }
+
+    /**
+     * [latest] if it is younger than [maxAgeMs], otherwise a snapshot built
+     * on demand (widget / notification refresh while no UI is collecting
+     * [snapshots]). Also refreshes [latest].
+     */
+    suspend fun latestOrBuild(maxAgeMs: Long = 5_000L): MonitorSnapshot {
+        latest?.takeIf { System.currentTimeMillis() - it.timestamp < maxAgeMs }?.let { return it }
+        return buildSnapshot().also { latest = it }
     }
 
     private suspend fun buildSnapshot(): MonitorSnapshot {
@@ -77,8 +115,23 @@ class BasicModeSnapshotSource @Inject constructor(
         val coreFreqs = readCoreFreqsMhz()
         val totalMb = memInfo?.totalKB?.let { (it / 1024L).toInt() }
         val usedMb = memInfo?.let { ((it.totalKB - it.availableKB) / 1024L).toInt() }
+        val coreCount = coreFreqs?.size ?: readCoreCount()
+        val cpuLoad = runCatching { cpuLoadEstimator.estimate(coreCount, coreFreqs) }.getOrNull()
+        val gpu = runCatching { gpuLoadEstimator.estimate() }.getOrNull()
         return MonitorSnapshot(
+            cpuLoadPercent = cpuLoad?.total,
+            cpuCoreLoads = cpuLoad?.perCore,
+            cpuLoadEstimated = cpuLoad != null,
+            cpuLoadFromFreqRatio = cpuLoad?.source == BasicCpuLoadEstimator.Source.FREQ_RATIO,
             cpuCoreFreqs = coreFreqs,
+            gpuLoadPercent = gpu?.loadPercent,
+            gpuFreqMhz = gpu?.freqMhz,
+            gpuLoadEstimated = gpu != null,
+            thermalStatus = thermalStatusDataSource.currentStatus(),
+            thermalHeadroom = runCatching { thermalStatusDataSource.headroom() }.getOrNull(),
+            displayRefreshHz = readRefreshRate(),
+            batteryCycleCount = battery.cycleCount,
+            batteryChargeCounterUah = battery.chargeCounterUah,
             batteryCurrentMa = battery.currentMa,
             batteryCurrentRaw = battery.currentRaw,
             batteryVoltageUv = battery.voltageUv,
@@ -120,6 +173,12 @@ class BasicModeSnapshotSource @Inject constructor(
         else Runtime.getRuntime().availableProcessors()
     }
 
+    private fun readRefreshRate(): Float? = try {
+        displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.refreshRate?.takeIf { it > 0f }
+    } catch (_: Exception) {
+        null
+    }
+
     private data class BatteryReading(
         val currentMa: Int?,
         val currentRaw: Long?,
@@ -127,6 +186,8 @@ class BasicModeSnapshotSource @Inject constructor(
         val capacity: Int?,
         val tempX10: Int?,
         val statusCode: Int?,
+        val cycleCount: Int?,
+        val chargeCounterUah: Int?,
     )
 
     @Suppress("UnspecifiedRegisterReceiverFlag")
@@ -166,6 +227,17 @@ class BasicModeSnapshotSource @Inject constructor(
             MonitorParser.ensureCurrentSign(ma, isCharging)
         }
 
+        // EXTRA_CYCLE_COUNT is public from API 34; older releases only
+        // expose it through root-only sysfs.
+        val cycleCount = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            intent?.getIntExtra(BatteryManager.EXTRA_CYCLE_COUNT, -1)?.takeIf { it >= 0 }
+        } else {
+            null
+        }
+        val chargeCounterUah = BatteryFrameworkMath.supportedOrNull(
+            batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER),
+        )
+
         return BatteryReading(
             currentMa = currentMa,
             currentRaw = rawCurrent,
@@ -173,6 +245,8 @@ class BasicModeSnapshotSource @Inject constructor(
             capacity = capacity,
             tempX10 = tempX10,
             statusCode = statusCode,
+            cycleCount = cycleCount,
+            chargeCounterUah = chargeCounterUah,
         )
     }
 }

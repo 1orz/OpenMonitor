@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="basic_estimated">估算</string>
+    <string name="basic_estimated_suffix">%1$s（估算）</string>
+    <string name="basic_load_freq_ratio">負載≈頻率佔比（無 Root）</string>
+
+    <string name="basic_thermal_status">溫控狀態</string>
+    <string name="basic_thermal_headroom">熱餘量</string>
+    <string name="basic_thermal_headroom_hint">100% 即達到嚴重降頻門檻，並非溫度</string>
+    <string name="basic_thermal_level_none">無</string>
+    <string name="basic_thermal_level_light">輕度</string>
+    <string name="basic_thermal_level_moderate">中度</string>
+    <string name="basic_thermal_level_severe">嚴重</string>
+    <string name="basic_thermal_level_critical">危急</string>
+    <string name="basic_thermal_level_emergency">緊急</string>
+    <string name="basic_thermal_level_shutdown">即將關機</string>
+    <string name="basic_thermal_level_unknown">未知</string>
+
+    <string name="basic_usage_access_title">需要使用情況存取權限</string>
+    <string name="basic_usage_access_desc">無 Root 時，OpenMonitor 透過系統的使用情況存取權限取得前景應用程式，用於依應用程式統計耗電與工作階段標註。</string>
+    <string name="basic_usage_access_action">前往授權</string>
+
+    <string name="basic_fps_title">顯示（免 Root）</string>
+    <string name="basic_fps_explain">應用程式實際幀率需要 Root/Shizuku（SurfaceFlinger 僅對 shell/system 開放）。此處顯示的是螢幕更新率，而非應用程式渲染幀率。</string>
+    <string name="basic_fps_panel_refresh">螢幕更新率</string>
+    <string name="basic_fps_max_refresh">最高更新率</string>
+    <string name="basic_fps_foreground">前景應用程式</string>
+    <string name="basic_fps_arr">自適應更新率 (ARR)</string>
+    <string name="basic_fps_hdr_ratio">HDR / SDR 亮度比</string>
+
+    <string name="basic_battery_charger">充電器</string>
+    <string name="basic_battery_charger_rating">充電器額定功率</string>
+    <string name="basic_battery_avg_current">平均電流</string>
+    <string name="basic_battery_charging_policy">充電模式</string>
+    <string name="basic_battery_policy_default">標準</string>
+    <string name="basic_battery_policy_adaptive">自適應</string>
+    <string name="basic_battery_policy_long_life">長壽命</string>
+    <string name="basic_battery_capacity_estimated_note">容量與健康度由電量計數器估算（無 Root）。</string>
+
+    <string name="basic_power_rails_title">功耗分佈（ODPM，約 30 秒平均）</string>
+    <string name="basic_power_rails_note">資料來自系統功耗監測器，最快每 30 秒更新一次，並包含系統為每個應用程式加入的雜訊。</string>
+</resources>

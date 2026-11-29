@@ -38,5 +38,6 @@ class GpuRepository @Inject constructor(
     private fun mergeLive(static: GpuInfo, snap: MonitorSnapshot): GpuInfo = static.copy(
         currentFreqMHz = snap.gpuFreqMhz?.toLong() ?: static.currentFreqMHz,
         loadPercent = snap.gpuLoadPercent ?: static.loadPercent,
+        isLoadEstimated = snap.gpuLoadEstimated,
     )
 }

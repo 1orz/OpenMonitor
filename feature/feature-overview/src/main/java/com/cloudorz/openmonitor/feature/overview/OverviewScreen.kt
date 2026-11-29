@@ -55,13 +55,18 @@ import com.cloudorz.openmonitor.core.model.gpu.GpuInfo
 import com.cloudorz.openmonitor.core.model.memory.MemoryInfo
 import com.cloudorz.openmonitor.core.model.memory.SwapInfo
 import com.cloudorz.openmonitor.core.model.process.ProcessInfo
+import com.cloudorz.openmonitor.core.model.thermal.ThermalThrottleLevel
 import com.cloudorz.openmonitor.core.ui.R
 import com.cloudorz.openmonitor.core.ui.chart.ArcGaugeChart
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.text.style.TextAlign
 import com.cloudorz.openmonitor.core.ui.component.DeviceBrandLogo
+import com.cloudorz.openmonitor.core.ui.component.EstimateBadge
 import com.cloudorz.openmonitor.core.ui.component.StatCard
 import com.cloudorz.openmonitor.core.ui.component.VendorLogo
+import com.cloudorz.openmonitor.core.ui.component.thermalHeadroomColor
+import com.cloudorz.openmonitor.core.ui.component.thermalLevelColor
+import com.cloudorz.openmonitor.core.ui.component.thermalLevelLabelRes
 
 // ---------------------------------------------------------------------------
 // Helper functions
@@ -311,34 +316,73 @@ private fun SpecRow(label: String, value: String, valueColor: Color) {
 
 @Composable
 private fun CpuPerformanceCard(cpuStatus: CpuGlobalStatus, isBasicMode: Boolean) {
+    // BASIC mode can't read /proc/stat. The snapshot carries an estimate
+    // (cpuidle residency, else cur/max frequency ratio) flagged via
+    // isLoadEstimated; without one we show a dash instead of "0.0%".
+    val hasLoad = !isBasicMode || cpuStatus.isLoadEstimated
+    // No readable thermal zone (most Android 10+ devices without root):
+    // show the framework throttling level in the temperature slot.
+    val throttleLevel = ThermalThrottleLevel.fromCode(cpuStatus.thermalStatus)
+    val showThrottle = cpuStatus.temperatureCelsius == null && throttleLevel != ThermalThrottleLevel.UNKNOWN
     StatCard(title = stringResource(R.string.overview_cpu), icon = Icons.Outlined.Speed) {
         // Summary row
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
-            // BASIC mode can't read /proc/stat → load is always 0; show a
-            // dash instead of a misleading "0.0%".
-            if (isBasicMode) {
-                SummaryItem(label = stringResource(R.string.overview_load), value = "—", valueColor = MaterialTheme.colorScheme.outline)
+            if (hasLoad) {
+                SummaryItem(
+                    label = stringResource(R.string.overview_load),
+                    value = "%.1f%%".format(cpuStatus.totalLoadPercent),
+                    valueColor = loadColor(cpuStatus.totalLoadPercent),
+                    estimated = cpuStatus.isLoadEstimated,
+                )
             } else {
-                SummaryItem(label = stringResource(R.string.overview_load), value = "%.1f%%".format(cpuStatus.totalLoadPercent), valueColor = loadColor(cpuStatus.totalLoadPercent))
+                SummaryItem(label = stringResource(R.string.overview_load), value = "—", valueColor = MaterialTheme.colorScheme.outline)
             }
-            SummaryItem(
-                label = stringResource(R.string.overview_temp),
-                value = cpuStatus.temperatureCelsius?.let { "%.1f°C".format(it) } ?: "N/A",
-                valueColor = cpuStatus.temperatureCelsius?.let { temperatureColor(it) } ?: MaterialTheme.colorScheme.outline,
-            )
+            if (showThrottle) {
+                SummaryItem(
+                    label = stringResource(R.string.basic_thermal_status),
+                    value = stringResource(thermalLevelLabelRes(throttleLevel)),
+                    valueColor = thermalLevelColor(throttleLevel),
+                )
+            } else {
+                SummaryItem(
+                    label = stringResource(R.string.overview_temp),
+                    value = cpuStatus.temperatureCelsius?.let { "%.1f°C".format(it) } ?: "N/A",
+                    valueColor = cpuStatus.temperatureCelsius?.let { temperatureColor(it) } ?: MaterialTheme.colorScheme.outline,
+                )
+            }
             SummaryItem(label = stringResource(R.string.overview_avg_freq), value = "%.0f MHz".format(cpuStatus.averageFreqMHz), valueColor = MaterialTheme.colorScheme.primary)
             SummaryItem(label = stringResource(R.string.overview_cores), value = "${cpuStatus.onlineCoreCount}/${cpuStatus.coreCount}", valueColor = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        // Framework thermal headroom (API 30+): normalised, 100% == the
+        // SEVERE throttling threshold. Shown whenever the platform reports
+        // it — in BASIC it is the only thermal trend available.
+        cpuStatus.thermalHeadroom?.let { headroom ->
+            Spacer(modifier = Modifier.height(10.dp))
+            ThermalHeadroomRow(headroom = headroom)
+        }
+        if (isBasicMode && cpuStatus.isLoadFrequencyRatio) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = stringResource(R.string.basic_load_freq_ratio),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline,
+            )
         }
 
         if (cpuStatus.cores.isNotEmpty()) {
             Spacer(modifier = Modifier.height(12.dp))
 
+            // Per-core bars use the real (estimated) load when the cpuidle
+            // estimator is active; otherwise BASIC falls back to the
+            // frequency-ratio rendering.
+            val freqRatioBars = isBasicMode && (!cpuStatus.isLoadEstimated || cpuStatus.isLoadFrequencyRatio)
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 cpuStatus.cores.forEach { core ->
-                    CpuCoreProgressRow(core = core, isBasicMode = isBasicMode)
+                    CpuCoreProgressRow(core = core, isBasicMode = freqRatioBars)
                 }
             }
         }
@@ -346,14 +390,45 @@ private fun CpuPerformanceCard(cpuStatus: CpuGlobalStatus, isBasicMode: Boolean)
 }
 
 @Composable
-private fun SummaryItem(label: String, value: String, valueColor: Color) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+private fun ThermalHeadroomRow(headroom: Float) {
+    val color = thermalHeadroomColor(headroom)
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Bold,
-            color = valueColor,
+            text = stringResource(R.string.basic_thermal_headroom),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(72.dp),
         )
+        LinearProgressIndicator(
+            progress = { headroom.coerceIn(0f, 1f) },
+            modifier = Modifier.weight(1f).height(8.dp).clip(RoundedCornerShape(4.dp)),
+            color = color,
+            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = "%.0f%%".format(headroom * 100f),
+            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+            color = color,
+        )
+    }
+}
+
+@Composable
+private fun SummaryItem(label: String, value: String, valueColor: Color, estimated: Boolean = false) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+                color = valueColor,
+            )
+            if (estimated) {
+                Spacer(modifier = Modifier.width(4.dp))
+                EstimateBadge()
+            }
+        }
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
@@ -533,6 +608,10 @@ private fun GpuCard(gpuInfo: GpuInfo) {
                 gpuLoadTypography.copy(fontWeight = FontWeight.Medium, color = gpuLoadColor)
             }
             BasicText(text = "%.1f%%".format(gpuInfo.loadPercent), style = gpuLoadStyle)
+            if (gpuInfo.isLoadEstimated) {
+                Spacer(modifier = Modifier.width(4.dp))
+                EstimateBadge()
+            }
         }
         if (gpuInfo.governor.isNotEmpty()) {
             Spacer(modifier = Modifier.height(4.dp))

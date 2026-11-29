@@ -59,6 +59,10 @@ class CpuRepository @Inject constructor(
             cores = cores,
             totalLoadPercent = snap.cpuLoadPercent ?: 0.0,
             temperatureCelsius = snap.cpuTempCelsius ?: static.temperatureCelsius,
+            isLoadEstimated = snap.cpuLoadEstimated,
+            isLoadFrequencyRatio = snap.cpuLoadFromFreqRatio,
+            thermalStatus = snap.thermalStatus,
+            thermalHeadroom = snap.thermalHeadroom,
         )
     }
 }

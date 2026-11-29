@@ -13,9 +13,12 @@ import android.telephony.SubscriptionManager
 import androidx.core.content.ContextCompat
 import com.cloudorz.openmonitor.core.common.logging.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -41,29 +44,44 @@ class SubscriptionService @Inject constructor(
             trySend(readActiveSubscriptions())
             Unit
         }
-        val listener = object : SubscriptionManager.OnSubscriptionsChangedListener() {
-            override fun onSubscriptionsChanged() {
-                emit()
+        // On Android 10/11 the no-arg OnSubscriptionsChangedListener()
+        // constructor itself does `new Handler()` on the *calling* thread's
+        // Looper. This flow is collected on CellularRepository's
+        // Dispatchers.Default scope (no Looper), so construction threw
+        // "Can't create handler inside thread that has not called
+        // Looper.prepare()" and the signal pipeline died before any listener
+        // was attached. Build *and* register on the main thread.
+        // addOnSubscriptionsChangedListener(listener) likewise binds to the
+        // caller's Looper; API 30+ has an Executor overload.
+        val listener: SubscriptionManager.OnSubscriptionsChangedListener? = try {
+            withContext(Dispatchers.Main.immediate) {
+                val created = object : SubscriptionManager.OnSubscriptionsChangedListener() {
+                    override fun onSubscriptionsChanged() {
+                        emit()
+                    }
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    manager.addOnSubscriptionsChangedListener(ContextCompat.getMainExecutor(context), created)
+                } else {
+                    manager.addOnSubscriptionsChangedListener(created)
+                }
+                created
             }
-        }
-        // SubscriptionManager.addOnSubscriptionsChangedListener(listener) creates a Handler
-        // off the calling thread's Looper; coroutine workers have none. API 30+ has an
-        // Executor overload; on API 29 the call must be posted to the main Looper.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val executor = ContextCompat.getMainExecutor(context)
-            manager.addOnSubscriptionsChangedListener(executor, listener)
-        } else {
-            Handler(Looper.getMainLooper()).post {
-                manager.addOnSubscriptionsChangedListener(listener)
-            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: RuntimeException) {
+            // Never let a listener failure kill the flow: still publish the
+            // current SIM list once so the signal screen has something.
+            Log.w(TAG, "OnSubscriptionsChangedListener registration failed", e)
+            null
         }
         emit()
         awaitClose {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                manager.removeOnSubscriptionsChangedListener(listener)
-            } else {
+            if (listener != null) {
+                // Pair removal with registration on the main thread so it
+                // can't race a callback still queued there.
                 Handler(Looper.getMainLooper()).post {
-                    manager.removeOnSubscriptionsChangedListener(listener)
+                    runCatching { manager.removeOnSubscriptionsChangedListener(listener) }
                 }
             }
         }

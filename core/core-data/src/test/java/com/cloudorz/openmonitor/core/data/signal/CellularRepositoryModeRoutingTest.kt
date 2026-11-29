@@ -17,18 +17,38 @@ import org.junit.Test
 class CellularRepositoryModeRoutingTest {
 
     @Test
-    fun `BASIC mode reports basic-only capability`() {
+    fun `BASIC mode reports framework-only capability`() {
         val cap = CellularRepository.capabilityFor(PrivilegeMode.BASIC, sdk = 35)
         assertTrue(cap.canReadServingCells)
         assertTrue(cap.canReadNeighbors)
         assertTrue(cap.canReadBasebandVersion)
         assertFalse(cap.canReadNrFrequencyRange)
-        assertFalse(cap.canReadCarrierAggregationMatrix)
-        assertFalse(cap.canReadEndcStatus)
+        // CA summary + EN-DC come from public framework APIs, flagged as such.
+        assertTrue(cap.canReadCarrierAggregationMatrix)
+        assertTrue(cap.caFromFramework)
+        assertTrue(cap.canReadEndcStatus)
+        assertTrue(cap.canReadDisplayInfo)
         assertFalse(cap.canReadFullServiceState)
         assertFalse(cap.canReadImeiPerSlot)
         assertFalse(cap.canReadVolteStatus)
         assertFalse(cap.canSetPreferredNetworkType)
+    }
+
+    @Test
+    fun `BASIC capability matrix across SDK levels`() {
+        // API 29: bandwidth list / SECONDARY_SERVING only, no DisplayInfo.
+        val q = CellularRepository.capabilityFor(PrivilegeMode.BASIC, sdk = 29)
+        assertTrue(q.canReadCarrierAggregationMatrix)
+        assertTrue(q.caFromFramework)
+        assertFalse(q.canReadEndcStatus)
+        assertFalse(q.canReadDisplayInfo)
+        // API 30+: TelephonyDisplayInfo drives the EN-DC indicator.
+        for (sdk in listOf(30, 31, 34, 36)) {
+            val cap = CellularRepository.capabilityFor(PrivilegeMode.BASIC, sdk)
+            assertTrue("sdk=$sdk", cap.canReadEndcStatus)
+            assertTrue("sdk=$sdk", cap.canReadDisplayInfo)
+            assertTrue("sdk=$sdk", cap.caFromFramework)
+        }
     }
 
     @Test
@@ -70,9 +90,13 @@ class CellularRepositoryModeRoutingTest {
         // doesn't carry them.
         val cap = CellularRepository.capabilityFor(PrivilegeMode.ADB, sdk = 29)
         assertFalse(cap.canReadNrFrequencyRange)
-        assertFalse(cap.canReadCarrierAggregationMatrix)
+        // The dumpsys matrix is R+, but the framework summary still covers Q.
+        assertTrue(cap.canReadCarrierAggregationMatrix)
+        assertTrue(cap.caFromFramework)
         assertFalse(cap.canReadEndcStatus)
         assertTrue(cap.canReadVolteStatus)
+        // From R the dumpsys matrix takes over.
+        assertFalse(CellularRepository.capabilityFor(PrivilegeMode.ADB, sdk = 30).caFromFramework)
     }
 
     @Test

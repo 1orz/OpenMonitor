@@ -11,6 +11,7 @@ import com.cloudorz.openmonitor.core.common.logging.AppLogSink
 import com.cloudorz.openmonitor.core.common.logging.Log
 import com.cloudorz.openmonitor.core.common.logging.LogLevelPref
 import com.cloudorz.openmonitor.core.data.ipc.DaemonClient
+import com.cloudorz.openmonitor.core.data.repository.BatteryRepository
 import com.cloudorz.openmonitor.core.ui.HapticFeedbackManager
 import com.cloudorz.openmonitor.data.repository.ThemeSettingsRepository
 import com.cloudorz.openmonitor.worker.DatabaseCleanupWorker
@@ -36,6 +37,12 @@ class MonitorApp : Application(), Configuration.Provider {
 
     @Inject
     lateinit var daemonClient: DaemonClient
+
+    // Eagerly construct so its init block binds the BASIC-mode battery
+    // recorder on every process start (service restart, boot), not only
+    // when a battery/overview screen happens to inject it.
+    @Inject
+    lateinit var batteryRepository: BatteryRepository
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 

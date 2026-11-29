@@ -1,9 +1,12 @@
 package com.cloudorz.openmonitor.core.data.datasource
 
+import android.app.ActivityManager
+import android.content.Context
 import com.cloudorz.openmonitor.core.common.SysfsReader
 import com.cloudorz.openmonitor.core.model.memory.MemoryInfo
 import com.cloudorz.openmonitor.core.model.memory.SwapInfo
 import com.cloudorz.openmonitor.core.model.memory.ZramStats
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
@@ -11,11 +14,16 @@ import javax.inject.Singleton
 
 @Singleton
 class MemoryDataSource @Inject constructor(
-    private val sysfsReader: SysfsReader
+    private val sysfsReader: SysfsReader,
+    @param:ApplicationContext private val context: Context,
 ) {
     suspend fun getMemoryInfo(): MemoryInfo = withContext(Dispatchers.IO) {
         val lines = sysfsReader.readLines("/proc/meminfo")
-        if (lines.isEmpty()) return@withContext MemoryInfo()
+        // /proc/meminfo is world-readable on every Android we target, but
+        // some hardened ROMs deny it to untrusted_app. Fall back to the
+        // framework view (total + available only) so BASIC mode never shows
+        // an all-zero memory card.
+        if (lines.isEmpty()) return@withContext readFrameworkMemoryInfo()
 
         val map = mutableMapOf<String, Long>()
         for (line in lines) {
@@ -37,6 +45,18 @@ class MemoryDataSource @Inject constructor(
             swapFreeKB = map["SwapFree"] ?: 0L,
             swapCachedKB = map["SwapCached"] ?: 0L
         )
+    }
+
+    private fun readFrameworkMemoryInfo(): MemoryInfo = try {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val mi = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(mi)
+        MemoryInfo(
+            totalKB = mi.totalMem / 1024L,
+            availableKB = mi.availMem / 1024L,
+        )
+    } catch (_: Exception) {
+        MemoryInfo()
     }
 
     suspend fun getZramStats(): ZramStats? = withContext(Dispatchers.IO) {

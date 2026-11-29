@@ -8,14 +8,18 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.cloudorz.openmonitor.core.common.PermissionManager
+import com.cloudorz.openmonitor.core.common.PrivilegeMode
 import com.cloudorz.openmonitor.core.data.CsvExporter
 import com.cloudorz.openmonitor.core.data.battery.BatteryCalibration
+import com.cloudorz.openmonitor.core.data.datasource.PowerMonitorDataSource
 import com.cloudorz.openmonitor.core.data.repository.BatteryRecordRepository
 import com.cloudorz.openmonitor.core.data.repository.BatteryRepository
 import com.cloudorz.openmonitor.core.model.battery.AppUsageEntry
 import com.cloudorz.openmonitor.core.model.battery.BatteryChartPoint
 import com.cloudorz.openmonitor.core.model.battery.BatteryEstimation
 import com.cloudorz.openmonitor.core.model.battery.BatteryStatus
+import com.cloudorz.openmonitor.core.model.power.PowerRailReading
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +28,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
@@ -84,7 +89,22 @@ class BatteryViewModel @Inject constructor(
     private val csvExporter: CsvExporter,
     private val batteryCalibration: BatteryCalibration,
     @param:ApplicationContext private val appContext: Context,
+    permissionManager: PermissionManager,
+    powerMonitorDataSource: PowerMonitorDataSource,
 ) : ViewModel() {
+
+    /** True without a daemon: the screen shows framework-API substitutes. */
+    val isBasicMode: StateFlow<Boolean> = permissionManager.currentMode
+        .map { it == PrivilegeMode.BASIC }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), permissionManager.currentMode.value == PrivilegeMode.BASIC)
+
+    /**
+     * ODPM rail / subsystem averages (API 35+, any mode). Empty on devices
+     * without power monitors — the card hides itself then.
+     */
+    val powerRails: StateFlow<List<PowerRailReading>> = powerMonitorDataSource.observeRails()
+        .catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     /** Reactive view of the calibration multiplier + detection flag. */
     val calibrationState: StateFlow<BatteryCalibration.Snapshot> = batteryCalibration.state
@@ -282,15 +302,19 @@ class BatteryViewModel @Inject constructor(
         // Use last 30 minutes of data for estimation
         val now = System.currentTimeMillis()
         val recent = points.filter { it.timestamp > now - 30 * 60 * 1000L }
+        // Without enough recorded history (e.g. BASIC mode right after
+        // enabling recording) fall back to the platform's own estimate:
+        // PowerManager discharge prediction / BatteryManager charge time.
+        val platformRemaining = platformRemainingMinutes(battery)
         if (recent.size < 2) {
-            return BatteryEstimation(0, 0.0, 0.0, screenOnMs)
+            return BatteryEstimation(platformRemaining, 0.0, 0.0, screenOnMs)
         }
 
         val first = recent.first()
         val last = recent.last()
         val elapsedMinutes = (last.timestamp - first.timestamp) / 60_000.0
         if (elapsedMinutes < 1) {
-            return BatteryEstimation(0, 0.0, 0.0, screenOnMs)
+            return BatteryEstimation(platformRemaining, 0.0, 0.0, screenOnMs)
         }
 
         val drainRate = (first.capacity - last.capacity) / elapsedMinutes
@@ -303,12 +327,21 @@ class BatteryViewModel @Inject constructor(
         }
 
         return BatteryEstimation(
-            remainingMinutes = remaining,
+            remainingMinutes = remaining.takeIf { it > 0 } ?: platformRemaining,
             drainRatePercentPerMinute = drainRate,
             avgPowerW = avgPower,
             screenOnTimeMs = screenOnMs,
         )
     }
+}
+
+/**
+ * Remaining minutes from the framework estimators, 0 when there is none:
+ * charge time remaining while charging, discharge prediction otherwise.
+ */
+internal fun platformRemainingMinutes(battery: BatteryStatus): Int {
+    val ms = if (battery.isCharging) battery.chargeTimeRemainingMs else battery.dischargePredictionMs
+    return ms?.takeIf { it > 0L }?.let { (it / 60_000L).toInt() } ?: 0
 }
 
 /**

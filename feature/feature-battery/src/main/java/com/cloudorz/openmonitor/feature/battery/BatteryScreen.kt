@@ -48,11 +48,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import com.cloudorz.openmonitor.core.data.battery.BatteryCalibration
+import com.cloudorz.openmonitor.core.ui.component.UsageAccess
+import com.cloudorz.openmonitor.core.ui.component.UsageAccessBanner
 import com.cloudorz.openmonitor.core.ui.hapticClick
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cloudorz.openmonitor.core.ui.R
 
@@ -71,7 +75,15 @@ fun BatteryScreen(
     val selectedRange by viewModel.timeRange.collectAsStateWithLifecycle()
     val calibration by viewModel.calibrationState.collectAsStateWithLifecycle()
     val recordingEnabled by viewModel.recordingEnabled.collectAsStateWithLifecycle()
+    val isBasicMode by viewModel.isBasicMode.collectAsStateWithLifecycle()
+    val powerRails by viewModel.powerRails.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    // Usage access can be revoked any time; re-check whenever we come back
+    // from Settings.
+    var usageAccessGranted by remember { mutableStateOf(UsageAccess.isGranted(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        usageAccessGranted = UsageAccess.isGranted(context)
+    }
     val view = LocalView.current
 
     var showCalibrationDialog by rememberSaveable { mutableStateOf(false) }
@@ -250,6 +262,14 @@ fun BatteryScreen(
             }
         }
 
+        // BASIC mode attributes battery use to apps via UsageStats; without
+        // usage access the per-app list stays empty.
+        if (isBasicMode && !usageAccessGranted) {
+            item {
+                UsageAccessBanner()
+            }
+        }
+
         // Hero: live status (capacity, charge state, real-time current)
         item {
             BatteryStatusCard(
@@ -257,6 +277,14 @@ fun BatteryScreen(
                 estimation = estimation,
                 sparklineData = sparkline,
             )
+        }
+
+        // ODPM breakdown (API 35+, no root needed); hidden when the device
+        // has no power monitors.
+        if (powerRails.isNotEmpty()) {
+            item {
+                PowerRailsCard(rails = powerRails)
+            }
         }
 
         // History chart + its stats footer, one card. Always shown — the

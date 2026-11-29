@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Labels for BASIC (no root / no daemon) mode: framework-API substitutes
+     and the estimates they produce. -->
+<resources>
+    <string name="basic_estimated">Est.</string>
+    <string name="basic_estimated_suffix">%1$s (est.)</string>
+    <string name="basic_load_freq_ratio">Load ≈ frequency ratio (no root)</string>
+
+    <string name="basic_thermal_status">Throttling</string>
+    <string name="basic_thermal_headroom">Thermal headroom</string>
+    <string name="basic_thermal_headroom_hint">100% = severe throttling threshold; not a temperature</string>
+    <string name="basic_thermal_level_none">None</string>
+    <string name="basic_thermal_level_light">Light</string>
+    <string name="basic_thermal_level_moderate">Moderate</string>
+    <string name="basic_thermal_level_severe">Severe</string>
+    <string name="basic_thermal_level_critical">Critical</string>
+    <string name="basic_thermal_level_emergency">Emergency</string>
+    <string name="basic_thermal_level_shutdown">Shutdown</string>
+    <string name="basic_thermal_level_unknown">Unknown</string>
+
+    <string name="basic_usage_access_title">Usage access needed</string>
+    <string name="basic_usage_access_desc">Without root, OpenMonitor uses Android\'s usage access to know the foreground app — needed for per-app battery usage and session labels.</string>
+    <string name="basic_usage_access_action">Grant</string>
+
+    <string name="basic_fps_title">Display (no root)</string>
+    <string name="basic_fps_explain">The real frame rate of other apps needs Root / Shizuku (SurfaceFlinger is only open to shell / system). Shown here is the panel refresh rate, not the app\'s rendered FPS.</string>
+    <string name="basic_fps_panel_refresh">Panel refresh rate</string>
+    <string name="basic_fps_max_refresh">Max refresh rate</string>
+    <string name="basic_fps_foreground">Foreground app</string>
+    <string name="basic_fps_arr">Adaptive refresh (ARR)</string>
+    <string name="basic_fps_hdr_ratio">HDR / SDR ratio</string>
+
+    <string name="basic_battery_charger">Charger</string>
+    <string name="basic_battery_charger_rating">Charger rating</string>
+    <string name="basic_battery_avg_current">Avg current</string>
+    <string name="basic_battery_charging_policy">Charging mode</string>
+    <string name="basic_battery_policy_default">Standard</string>
+    <string name="basic_battery_policy_adaptive">Adaptive</string>
+    <string name="basic_battery_policy_long_life">Long life</string>
+    <string name="basic_battery_capacity_estimated_note">Capacity and health are estimated from the charge counter (no root).</string>
+
+    <string name="basic_power_rails_title">Power breakdown (ODPM, ~30 s avg)</string>
+    <string name="basic_power_rails_note">From Android\'s power monitors; refreshed at most every 30 s, values include per-app noise.</string>
+</resources>
