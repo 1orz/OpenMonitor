@@ -2,6 +2,7 @@ package com.cloudorz.openmonitor.core.data.ipc
 
 import android.content.Context
 import com.cloudorz.openmonitor.core.data.RefreshIntervalProvider
+import com.cloudorz.openmonitor.core.data.ScreenStateTracker
 import com.cloudorz.openmonitor.daemon.DaemonSnapshot
 import com.cloudorz.openmonitor.core.common.logging.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -79,6 +80,7 @@ import javax.inject.Singleton
 class DaemonClient @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val refreshIntervalProvider: RefreshIntervalProvider,
+    private val screenStateTracker: ScreenStateTracker,
 ) {
 
     companion object {
@@ -188,6 +190,21 @@ class DaemonClient @Inject constructor(
     private var sentInterest: Set<String>? = null
 
     private val json = Json { ignoreUnknownKeys = true; classDiscriminator = "type" }
+
+    init {
+        // Forward screen on/off as it happens: the daemon otherwise only
+        // notices screen-on at its next (slow, screen-off) power probe, and
+        // stays at the idle cadence until then. Replayed on every connect.
+        scope.launch {
+            screenStateTracker.interactive.collect {
+                try {
+                    sendScreen()
+                } catch (e: Exception) {
+                    Log.d(TAG, "sendScreen failed (best-effort): $e")
+                }
+            }
+        }
+    }
 
     private val _snapshots = MutableSharedFlow<DaemonSnapshot>(
         replay = 1,
@@ -315,6 +332,7 @@ class DaemonClient @Inject constructor(
             // Fresh connection = interested in everything; only narrow it
             // when some owner asked to.
             sendInterest(resetConnection = true)
+            sendScreen()
         } catch (e: IOException) {
             Log.w(TAG, "post-hello write failed: ${e.message}")
             disconnect()
@@ -909,6 +927,17 @@ class DaemonClient @Inject constructor(
         writeFrame(out, json.encodeToString(JsonObject.serializer(), payload))
         sentInterest = effective
         Log.i(TAG, "interest → ${effective ?: "all"}")
+    }
+
+    /** Write the app's current screen state. No-op while disconnected. */
+    @Synchronized
+    private fun sendScreen() {
+        val out = dataOut ?: return
+        val payload = buildJsonObject {
+            put("cmd", "set_screen")
+            put("on", screenStateTracker.interactive.value)
+        }
+        writeFrame(out, json.encodeToString(JsonObject.serializer(), payload))
     }
 
     /** Write the current desired topic flags. No-op while disconnected. */

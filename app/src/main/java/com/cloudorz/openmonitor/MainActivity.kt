@@ -174,15 +174,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     // While the UI is visible it may show any metric, so it declares interest
-    // in every daemon subsystem; once hidden it withdraws, leaving only what
-    // the floating overlays declared (or the "everything" default).
+    // in every daemon subsystem; once hidden it narrows to the background
+    // baseline. Not null: the connection outlives the activity, and with no
+    // declaration at all the daemon would keep sampling everything.
     override fun onStart() {
         super.onStart()
         daemonClient.setInterest(DaemonInterest.OWNER_UI, DaemonInterest.ALL)
     }
 
     override fun onStop() {
-        daemonClient.setInterest(DaemonInterest.OWNER_UI, null)
+        daemonClient.setInterest(DaemonInterest.OWNER_UI, DaemonInterest.BACKGROUND)
         super.onStop()
     }
 }

@@ -22,8 +22,28 @@ object DaemonInterest {
 
     val ALL: Set<String> = setOf(CPU, GPU, MEM, BATT, THERMAL, FPS, FOCUS, PROC)
 
+    /**
+     * What the main UI keeps declared while it is hidden: the home-screen
+     * widget reads CPU load / temperature and memory from the daemon
+     * snapshot, and the battery block is sampled anyway. Leaves out the
+     * expensive SurfaceFlinger / `dumpsys activity` / process collectors.
+     *
+     * Hiding the UI must not withdraw its declaration ([effective] would
+     * then fall back to "everything"): the app stays connected in the
+     * background, so the daemon would keep sampling at full cost for a UI
+     * nobody is looking at.
+     */
+    val BACKGROUND: Set<String> = setOf(CPU, MEM, THERMAL, BATT)
+
     /** Owner key for the main UI (everything while it is visible). */
     const val OWNER_UI = "ui"
+
+    /**
+     * Owner key for an FPS recording session, which stores CPU / GPU /
+     * memory / thermal / process data per frame row whichever overlays or
+     * screens happen to be open.
+     */
+    const val OWNER_FPS_RECORDING = "fps_rec"
 
     /** Owner key for the floating overlay service. */
     const val OWNER_FLOAT = "float"
