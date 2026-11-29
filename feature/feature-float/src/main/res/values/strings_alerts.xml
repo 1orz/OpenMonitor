@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="alert_settings_desc">Alerts are checked only while the float monitor is running, and are sent as notifications (allow notifications for OpenMonitor). Each rule fires once, then waits until the reading recovers and the cooldown has passed.</string>
+    <string name="alert_settings_enable">Enable alerts</string>
+    <string name="alert_rule_battery_temp_title">Battery temperature</string>
+    <string name="alert_rule_battery_temp_desc">Alert when the battery reaches this temperature</string>
+    <string name="alert_rule_cpu_temp_title">CPU / SoC temperature</string>
+    <string name="alert_rule_cpu_temp_desc">Alert when the CPU reaches this temperature</string>
+    <string name="alert_rule_cpu_temp_basic_hint">Needs Root, Shizuku or ADB mode; Basic mode usually cannot read CPU temperature. Use the thermal status rule instead.</string>
+    <string name="alert_rule_cpu_throttled_title">CPU throttling</string>
+    <string name="alert_rule_cpu_throttled_desc">Alert when any CPU cluster\'s maximum frequency is capped below this share of its hardware maximum</string>
+    <string name="alert_rule_battery_low_title">Low battery</string>
+    <string name="alert_rule_battery_low_desc">Alert when the battery drops to this level while not charging</string>
+    <string name="alert_rule_battery_low_gaming_only">Only while gaming</string>
+    <string name="alert_rule_thermal_status_title">System thermal status</string>
+    <string name="alert_rule_thermal_status_desc">Alert when Android reports this throttling level or worse (works in every mode)</string>
+    <string name="alert_rule_thermal_headroom_title">Thermal headroom</string>
+    <string name="alert_rule_thermal_headroom_desc">Alert when the forecast headroom reaches this share of severe throttling (Android 11+)</string>
+    <string name="alert_value_celsius">%1$d ℃</string>
+    <string name="alert_value_cap_below">below %1$d%%</string>
+    <string name="alert_value_at_most_percent">≤ %1$d%%</string>
+    <string name="alert_value_at_least_level">≥ %1$s</string>
+    <string name="alert_value_percent">%1$d%%</string>
+    <string name="alert_cooldown_title">Repeat cooldown</string>
+    <string name="alert_cooldown_value">%1$d min</string>
+    <string name="alert_overlay_flash_title">Flash screen edge</string>
+    <string name="alert_overlay_flash_desc">Briefly flash a red frame over the screen when an alert fires (needs overlay permission)</string>
+</resources>

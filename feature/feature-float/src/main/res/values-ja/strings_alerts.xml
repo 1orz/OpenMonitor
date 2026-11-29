@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="alert_settings_desc">アラートはフローティングモニター実行中のみチェックされ、通知で届きます（OpenMonitor の通知を許可してください）。各ルールは一度発火すると、値が回復しクールダウンが過ぎるまで再通知しません。</string>
+    <string name="alert_settings_enable">アラートを有効化</string>
+    <string name="alert_rule_battery_temp_title">バッテリー温度</string>
+    <string name="alert_rule_battery_temp_desc">バッテリーがこの温度に達したら通知</string>
+    <string name="alert_rule_cpu_temp_title">CPU / SoC 温度</string>
+    <string name="alert_rule_cpu_temp_desc">CPU がこの温度に達したら通知</string>
+    <string name="alert_rule_cpu_temp_basic_hint">Root、Shizuku または ADB モードが必要です。ベーシックモードでは通常 CPU 温度を読み取れないため、システム温度状態ルールをご利用ください。</string>
+    <string name="alert_rule_cpu_throttled_title">CPU スロットリング</string>
+    <string name="alert_rule_cpu_throttled_desc">いずれかの CPU クラスタの最大周波数がハードウェア上限のこの割合未満に制限されたら通知</string>
+    <string name="alert_rule_battery_low_title">バッテリー残量低下</string>
+    <string name="alert_rule_battery_low_desc">充電していない状態で残量がこの値まで下がったら通知</string>
+    <string name="alert_rule_battery_low_gaming_only">ゲーム中のみ</string>
+    <string name="alert_rule_thermal_status_title">システム温度状態</string>
+    <string name="alert_rule_thermal_status_desc">Android がこのスロットリングレベル以上を報告したら通知（全モード対応）</string>
+    <string name="alert_rule_thermal_headroom_title">サーマルヘッドルーム</string>
+    <string name="alert_rule_thermal_headroom_desc">予測ヘッドルームが重度制限のこの割合に達したら通知（Android 11 以降）</string>
+    <string name="alert_value_celsius">%1$d ℃</string>
+    <string name="alert_value_cap_below">%1$d%% 未満</string>
+    <string name="alert_value_at_most_percent">≤ %1$d%%</string>
+    <string name="alert_value_at_least_level">≥ %1$s</string>
+    <string name="alert_value_percent">%1$d%%</string>
+    <string name="alert_cooldown_title">再通知のクールダウン</string>
+    <string name="alert_cooldown_value">%1$d 分</string>
+    <string name="alert_overlay_flash_title">画面端をフラッシュ</string>
+    <string name="alert_overlay_flash_desc">アラート発生時に画面に赤い枠を短く点滅表示（オーバーレイ権限が必要）</string>
+</resources>

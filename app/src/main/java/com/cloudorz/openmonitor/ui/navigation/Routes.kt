@@ -33,6 +33,7 @@ sealed interface Route : NavKey, Parcelable {
     @Parcelize @Serializable data object Process : Route
     @Parcelize @Serializable data object FloatMonitor : Route
     @Parcelize @Serializable data object FloatAlphaSettings : Route
+    @Parcelize @Serializable data object AlertSettings : Route
     @Parcelize @Serializable data object Network : Route
     @Parcelize @Serializable data object Signal : Route
     @Parcelize @Serializable data object Signaling : Route

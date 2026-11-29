@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="feature_alerts">Thermal &amp; Battery Alerts</string>
+    <string name="nav_alert_settings">Thermal &amp; Battery Alerts</string>
+</resources>

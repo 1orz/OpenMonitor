@@ -80,6 +80,7 @@ import com.cloudorz.openmonitor.core.ui.theme.LocalPageScale
 import com.cloudorz.openmonitor.core.ui.theme.MonitorTheme
 import com.cloudorz.openmonitor.feature.battery.BatteryHistoryFullscreenScreen
 import com.cloudorz.openmonitor.feature.battery.BatteryScreen
+import com.cloudorz.openmonitor.feature.floatmonitor.AlertSettingsScreen
 import com.cloudorz.openmonitor.feature.floatmonitor.FloatAlphaSettingsScreen
 import com.cloudorz.openmonitor.feature.floatmonitor.FloatMonitorScreen
 import com.cloudorz.openmonitor.feature.fps.FpsChartFullscreenScreen
@@ -715,6 +716,11 @@ private fun MainScreen(
                 entry<Route.FloatAlphaSettings> {
                     ScreenWithTopBar(R.string.nav_float_alpha_settings) { p ->
                         Box(Modifier.padding(p)) { FloatAlphaSettingsScreen() }
+                    }
+                }
+                entry<Route.AlertSettings> {
+                    ScreenWithTopBar(R.string.nav_alert_settings) { p ->
+                        Box(Modifier.padding(p)) { AlertSettingsScreen() }
                     }
                 }
 

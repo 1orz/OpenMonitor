@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="alert_settings_desc">警報僅在懸浮窗監控執行時偵測，並以通知形式傳送（請允許 OpenMonitor 傳送通知）。每條規則觸發一次後，需等讀數恢復且冷卻時間結束才會再次提醒。</string>
+    <string name="alert_settings_enable">啟用警報</string>
+    <string name="alert_rule_battery_temp_title">電池溫度</string>
+    <string name="alert_rule_battery_temp_desc">電池溫度達到該值時提醒</string>
+    <string name="alert_rule_cpu_temp_title">CPU / SoC 溫度</string>
+    <string name="alert_rule_cpu_temp_desc">CPU 溫度達到該值時提醒</string>
+    <string name="alert_rule_cpu_temp_basic_hint">需要 Root、Shizuku 或 ADB 模式；基礎模式通常無法讀取 CPU 溫度，可改用系統溫控狀態規則。</string>
+    <string name="alert_rule_cpu_throttled_title">CPU 降頻</string>
+    <string name="alert_rule_cpu_throttled_desc">任一 CPU 叢集的最高頻率被限制到低於硬體上限的該比例時提醒</string>
+    <string name="alert_rule_battery_low_title">低電量</string>
+    <string name="alert_rule_battery_low_desc">未充電且電量降至該值時提醒</string>
+    <string name="alert_rule_battery_low_gaming_only">僅在遊戲時</string>
+    <string name="alert_rule_thermal_status_title">系統溫控狀態</string>
+    <string name="alert_rule_thermal_status_desc">Android 回報達到或超過該溫控等級時提醒（所有模式可用）</string>
+    <string name="alert_rule_thermal_headroom_title">溫控餘量</string>
+    <string name="alert_rule_thermal_headroom_desc">預測溫控餘量達到嚴重限制的該比例時提醒（Android 11+）</string>
+    <string name="alert_value_celsius">%1$d ℃</string>
+    <string name="alert_value_cap_below">低於 %1$d%%</string>
+    <string name="alert_value_at_most_percent">≤ %1$d%%</string>
+    <string name="alert_value_at_least_level">≥ %1$s</string>
+    <string name="alert_value_percent">%1$d%%</string>
+    <string name="alert_cooldown_title">重複提醒冷卻</string>
+    <string name="alert_cooldown_value">%1$d 分鐘</string>
+    <string name="alert_overlay_flash_title">螢幕邊緣閃爍</string>
+    <string name="alert_overlay_flash_desc">觸發警報時在螢幕上短暫閃爍紅色邊框（需要懸浮窗權限）</string>
+</resources>
