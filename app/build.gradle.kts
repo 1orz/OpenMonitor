@@ -19,7 +19,7 @@ val featureKeyAttestation = providers.gradleProperty("feature.keyAttestation").o
 // compiled classes. Drop this once Hilt ships Kotlin 2.4.0 support.
 configurations.all {
     resolutionStrategy {
-        force("org.jetbrains.kotlin:kotlin-metadata-jvm:2.4.0")
+        force("org.jetbrains.kotlin:kotlin-metadata-jvm:2.4.21")
     }
 }
 
