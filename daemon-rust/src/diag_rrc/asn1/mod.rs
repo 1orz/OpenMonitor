@@ -156,6 +156,28 @@ where
     }
 }
 
+/// Whether an NR `CellGroupConfig` (the OCTET STRING carried in
+/// RRCReconfiguration's `masterCellGroup` / `secondaryCellGroup`) holds a
+/// `spCellConfig.reconfigurationWithSync` — i.e. the reconfiguration is a
+/// PCell / PSCell handover. The walker leaves those containers as raw
+/// bytes, so this decodes them on demand. False on decode failure.
+pub fn nr_cell_group_has_reconfiguration_with_sync(cell_group: &[u8]) -> bool {
+    if cell_group.is_empty() {
+        return false;
+    }
+    let mut data = PerCodecData::from_slice_uper(cell_group);
+    match generated_nr::CellGroupConfig::uper_decode(&mut data) {
+        Ok(cfg) => cfg
+            .sp_cell_config
+            .as_ref()
+            .map_or(false, |sp| sp.reconfiguration_with_sync.is_some()),
+        Err(e) => {
+            log::trace!("CellGroupConfig uper_decode failed: {e:?} (len={})", cell_group.len());
+            false
+        }
+    }
+}
+
 fn hex_only(parent: &str, pdu: &[u8]) -> Vec<DecodedIe> {
     vec![DecodedIe {
         iei: None,
