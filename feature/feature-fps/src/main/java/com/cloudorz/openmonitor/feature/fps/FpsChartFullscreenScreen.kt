@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -28,8 +29,6 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cloudorz.openmonitor.core.ui.R
 import com.cloudorz.openmonitor.core.ui.hapticClick
-import com.patrykandpatrick.vico.compose.common.ProvideVicoTheme
-import com.patrykandpatrick.vico.compose.m3.common.rememberM3VicoTheme
 
 @Composable
 fun FpsChartFullscreenScreen(
@@ -54,6 +53,9 @@ fun FpsChartFullscreenScreen(
 
     val section = runCatching { ChartSection.valueOf(chartType) }.getOrNull()
     val view = LocalView.current
+    // Honour the detail screen's "Session Events" toggle: hidden there means
+    // no timeline markers here either.
+    val showSessionEvents = remember { !isChartSectionHidden(context, ChartSection.SESSION_EVENTS) }
 
     Box(
         modifier = Modifier
@@ -76,7 +78,8 @@ fun FpsChartFullscreenScreen(
                 }
             }
             else -> {
-                ProvideVicoTheme(rememberM3VicoTheme()) {
+                val timelineMarkers = rememberTimelineChartMarkers(state.records, state.timelineEvents)
+                ProvideVicoThemeWithTimeline(if (showSessionEvents) timelineMarkers else emptyList()) {
                     Box(
                         Modifier
                             .fillMaxSize()
@@ -119,6 +122,6 @@ private fun RenderFullscreenChart(section: ChartSection, state: FpsSessionDetail
         ChartSection.TEMPERATURE -> TemperatureChart(records, fullscreen = true)
         ChartSection.DDR_FREQ -> DdrFreqChart(records, fullscreen = true)
         ChartSection.MEMORY -> MemoryChart(records, fullscreen = true)
-        ChartSection.THREAD_USAGE -> Unit
+        ChartSection.SESSION_EVENTS, ChartSection.THREAD_USAGE -> Unit
     }
 }

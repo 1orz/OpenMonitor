@@ -8,6 +8,7 @@ import com.cloudorz.openmonitor.core.data.ipc.DaemonClient
 import com.cloudorz.openmonitor.core.data.ipc.DaemonInterest
 import com.cloudorz.openmonitor.core.data.ipc.MonitorDataSource
 import com.cloudorz.openmonitor.core.data.repository.FpsRepository
+import com.cloudorz.openmonitor.core.data.timeline.SessionTimelineRecorder
 import com.cloudorz.openmonitor.core.model.fps.FpsThreadSample
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -64,6 +65,7 @@ class FpsRecordingManager @Inject constructor(
     private val monitorDataSource: MonitorDataSource,
     private val daemonClient: DaemonClient,
     private val refreshIntervalProvider: RefreshIntervalProvider,
+    private val sessionTimelineRecorder: SessionTimelineRecorder,
     @param:ApplicationContext private val context: Context,
 ) {
     companion object {
@@ -184,6 +186,9 @@ class FpsRecordingManager @Inject constructor(
             val thermalHold = monitorDataSource.holdThermalZonesSubscription()
             val procHold = monitorDataSource.holdProcTopSubscription()
             val threadSamplerJob = launchThreadSampler(sessionId)
+            // Cellular / thermal / charger / refresh-rate events for the
+            // session timeline, stamped on the same wall clock as the frames.
+            val timelineJob = sessionTimelineRecorder.launchIn(this, sessionId, recordingStartTime)
             try {
                 // Sampling loop: collect data independently of UI timer
                 while (_state.value == FpsRecordingState.RECORDING) {
@@ -292,6 +297,7 @@ class FpsRecordingManager @Inject constructor(
                     delay(sampleMs)
                 }
             } finally {
+                timelineJob.cancel()
                 threadSamplerJob.cancel()
                 procHold.close()
                 thermalHold.close()

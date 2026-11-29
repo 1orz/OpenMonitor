@@ -142,7 +142,7 @@ class MonitorDatabaseMigrationTest {
 
     private companion object {
         const val OLDEST_MIGRATABLE = 5
-        const val LATEST = 14
+        const val LATEST = 15
         const val TEST_DB = "migration-test.db"
         /** Must match the name in [DatabaseModule.provideDatabase]. */
         const val PROD_DB = "cloud_monitor.db"

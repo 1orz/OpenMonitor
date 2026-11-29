@@ -11,6 +11,7 @@ import com.cloudorz.openmonitor.core.database.entity.ChargeStatRecordEntity
 import com.cloudorz.openmonitor.core.database.entity.ChargeStatSessionEntity
 import com.cloudorz.openmonitor.core.database.entity.FpsFrameDataEntity
 import com.cloudorz.openmonitor.core.database.entity.FpsSessionEntity
+import com.cloudorz.openmonitor.core.database.entity.FpsSessionEventEntity
 import com.cloudorz.openmonitor.core.database.entity.FpsThreadSampleEntity
 import com.cloudorz.openmonitor.core.database.entity.PowerStatRecordEntity
 import com.cloudorz.openmonitor.core.database.entity.PowerStatSessionEntity
@@ -24,8 +25,9 @@ import com.cloudorz.openmonitor.core.database.entity.PowerStatSessionEntity
         FpsSessionEntity::class,
         FpsFrameDataEntity::class,
         FpsThreadSampleEntity::class,
+        FpsSessionEventEntity::class,
     ],
-    version = 14,
+    version = 15,
     exportSchema = true,
 )
 abstract class MonitorDatabase : RoomDatabase() {
@@ -34,6 +36,27 @@ abstract class MonitorDatabase : RoomDatabase() {
     abstract fun fpsSessionDao(): FpsSessionDao
 
     companion object {
+        /** v15: session timeline — cellular / system events captured during an FPS recording. */
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS fps_session_events (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        sessionId INTEGER NOT NULL,
+                        timestamp INTEGER NOT NULL,
+                        category TEXT NOT NULL,
+                        kind TEXT NOT NULL,
+                        label TEXT NOT NULL,
+                        detail TEXT NOT NULL,
+                        FOREIGN KEY(sessionId) REFERENCES fps_sessions(sessionId) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_fps_session_events_sessionId ON fps_session_events (sessionId)")
+            }
+        }
+
         val MIGRATION_13_14 = object : Migration(13, 14) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE fps_frame_data ADD COLUMN cycleSource INTEGER NOT NULL DEFAULT 0")
@@ -148,6 +171,7 @@ abstract class MonitorDatabase : RoomDatabase() {
             MIGRATION_11_12,
             MIGRATION_12_13,
             MIGRATION_13_14,
+            MIGRATION_14_15,
         )
     }
 }

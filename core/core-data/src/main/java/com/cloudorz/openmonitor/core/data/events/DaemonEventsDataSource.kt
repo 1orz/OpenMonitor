@@ -26,6 +26,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -69,16 +70,51 @@ class DaemonEventsDataSource @Inject constructor(
     private val rpcScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val rpcMutex = Mutex()
 
+    // Daemon subscription ref-count: the UI (start/stop) counts as one
+    // holder, each [holdSubscription] handle as another.
+    private val holdLock = Any()
+    private var holders = 0
+    private var subscribeJob: Job? = null
+
     override fun start() {
         if (collectJob?.isActive == true) return
         val s = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         scope = s
+        acquireDaemonSubscription()
 
         collectJob = s.launch {
+            daemonClient.cellularEvents.collect { frame ->
+                val ev = mapEvent(frame)
+                if (ev != null) appendBounded(ev)
+            }
+        }
+    }
+
+    /**
+     * Keep the daemon-side `events_subscribe` alive without touching the UI
+     * ring buffer — used by the FPS session timeline recorder, which reads
+     * [DaemonClient.cellularEvents] itself. Ref-counted together with
+     * [start]/[stop], so the Events tab closing mid-recording (or a
+     * recording ending while the tab is open) doesn't unsubscribe the other
+     * consumer. Close the returned handle exactly once; extra closes are
+     * ignored.
+     */
+    fun holdSubscription(): AutoCloseable {
+        acquireDaemonSubscription()
+        val released = AtomicBoolean(false)
+        return AutoCloseable {
+            if (released.compareAndSet(false, true)) releaseDaemonSubscription()
+        }
+    }
+
+    private fun acquireDaemonSubscription() {
+        synchronized(holdLock) {
+            holders++
+            if (holders > 1) return
             // The daemon's events receiver lives on the connection, so
             // (re-)subscribe on every connect. `connected` is a StateFlow:
             // this covers "already connected" and every later reconnect.
-            launch {
+            subscribeJob = rpcScope.launch {
                 daemonClient.connected.filter { it }.collect {
                     rpcMutex.withLock {
                         runCatching {
@@ -89,10 +125,28 @@ class DaemonEventsDataSource @Inject constructor(
                     }
                 }
             }
+        }
+    }
 
-            daemonClient.cellularEvents.collect { frame ->
-                val ev = mapEvent(frame)
-                if (ev != null) appendBounded(ev)
+    private fun releaseDaemonSubscription() {
+        synchronized(holdLock) {
+            if (holders == 0) return
+            holders--
+            if (holders > 0) return
+            subscribeJob?.cancel()
+            subscribeJob = null
+        }
+        // Fire-and-forget unsubscribe on a scope that isn't being cancelled.
+        // If the socket is already torn down the daemon prunes the receiver
+        // on disconnect anyway. Skipped when a newer holder has taken over
+        // by the time we hold the lock — its subscribe must win.
+        rpcScope.launch {
+            rpcMutex.withLock {
+                if (synchronized(holdLock) { holders } == 0) {
+                    runCatching {
+                        daemonClient.sendRequest("events_unsubscribe")
+                    }
+                }
             }
         }
     }
@@ -107,19 +161,7 @@ class DaemonEventsDataSource @Inject constructor(
         collectJob = null
         scope?.cancel()
         scope = null
-        // Fire-and-forget unsubscribe on a scope that isn't being cancelled.
-        // If the socket is already torn down the daemon prunes the receiver
-        // on disconnect anyway. Skipped when a newer start() has taken over
-        // by the time we hold the lock — its subscribe must win.
-        rpcScope.launch {
-            rpcMutex.withLock {
-                if (collectJob == null) {
-                    runCatching {
-                        daemonClient.sendRequest("events_unsubscribe")
-                    }
-                }
-            }
-        }
+        releaseDaemonSubscription()
     }
 
     private fun appendBounded(ev: CellularEvent) {

@@ -200,6 +200,9 @@ fn recognise_lte_rrc(
     let mut details = serde_json::Map::new();
     details.insert("channel".into(), serde_json::Value::String(channel.into()));
     details.insert("pdu_hex".into(), serde_json::Value::String(pdu_hex.into()));
+    if kind == EventKind::LteRrcConnectionReconfiguration && lte_reconfiguration_is_handover(ies) {
+        details.insert("handover".into(), serde_json::Value::Bool(true));
+    }
     if !ies.is_empty() {
         details.insert(
             "ies".into(),
@@ -229,6 +232,9 @@ fn recognise_nr_rrc(
     let mut details = serde_json::Map::new();
     details.insert("channel".into(), serde_json::Value::String(channel.into()));
     details.insert("pdu_hex".into(), serde_json::Value::String(pdu_hex.into()));
+    if kind == EventKind::NrRrcReconfiguration && nr_reconfiguration_is_handover(ies) {
+        details.insert("handover".into(), serde_json::Value::Bool(true));
+    }
     if !ies.is_empty() {
         details.insert(
             "ies".into(),
@@ -409,10 +415,87 @@ fn nr_rrc_kind_and_summary(
 fn rrc_outer_choice_name(ies: &[crate::decoded_ie::DecodedIe]) -> Option<String> {
     // rasn spike emits one Named IE whose `name` field is the CHOICE
     // selector. Grab it if present.
-    ies.iter().find_map(|ie| match &ie.value {
-        IeValue::Named { name, .. } => Some(name.clone()),
+    ies.iter()
+        .find_map(|ie| match &ie.value {
+            IeValue::Named { name, .. } => Some(name.clone()),
+            _ => None,
+        })
+        .or_else(|| hampi_message_name(ies))
+}
+
+/// Message name from a full Hampi IE tree. The walker renders
+/// `X-Message ::= SEQUENCE { message CHOICE { c1 CHOICE { … } } }` as
+/// root → `message` → `C1` → `<Variant>`, with the variant in Hampi's
+/// PascalCase (`RrcConnectionReconfiguration`). Lower-casing the first
+/// letter gives the ASN.1 name the kind tables match on.
+fn hampi_message_name(ies: &[crate::decoded_ie::DecodedIe]) -> Option<String> {
+    let root = ies.first()?;
+    let message = ie_children(root)?.iter().find(|ie| ie.name == "message")?;
+    let c1 = ie_children(message)?.first().filter(|ie| ie.name == "C1")?;
+    let variant = &ie_children(c1)?.first()?.name;
+    let mut chars = variant.chars();
+    let first = chars.next()?;
+    Some(first.to_ascii_lowercase().to_string() + chars.as_str())
+}
+
+fn ie_children(ie: &crate::decoded_ie::DecodedIe) -> Option<&[crate::decoded_ie::DecodedIe]> {
+    match &ie.value {
+        IeValue::List { entries } => Some(entries.as_slice()),
         _ => None,
+    }
+}
+
+/// Depth-first search for IEs named `name` anywhere under `ies`.
+fn find_ies<'a>(
+    ies: &'a [crate::decoded_ie::DecodedIe],
+    name: &str,
+    out: &mut Vec<&'a crate::decoded_ie::DecodedIe>,
+) {
+    for ie in ies {
+        if ie.name == name {
+            out.push(ie);
+        }
+        if let Some(children) = ie_children(ie) {
+            find_ies(children, name, out);
+        }
+    }
+}
+
+/// LTE RRCConnectionReconfiguration is a handover when it carries
+/// `mobilityControlInfo`. Hampi serialises an absent OPTIONAL as `null`,
+/// which the walker still emits as an `Unknown` IE — only a present
+/// (non-`Unknown`) value counts.
+fn lte_reconfiguration_is_handover(ies: &[crate::decoded_ie::DecodedIe]) -> bool {
+    let mut found = Vec::new();
+    find_ies(ies, "mobility_control_info", &mut found);
+    found.iter().any(|ie| !matches!(ie.value, IeValue::Unknown))
+}
+
+/// NR RRCReconfiguration is a handover (PCell, or PSCell for NR-DC) when
+/// the CellGroupConfig inside `masterCellGroup` / `secondaryCellGroup`
+/// carries `reconfigurationWithSync`. Those are OCTET STRING containers
+/// the walker renders as a list of byte IEs, so reassemble and decode them.
+fn nr_reconfiguration_is_handover(ies: &[crate::decoded_ie::DecodedIe]) -> bool {
+    let mut found = Vec::new();
+    find_ies(ies, "master_cell_group", &mut found);
+    find_ies(ies, "secondary_cell_group", &mut found);
+    found.iter().any(|ie| {
+        octet_string_bytes(ie).map_or(false, |bytes| {
+            crate::diag_rrc::asn1::nr_cell_group_has_reconfiguration_with_sync(&bytes)
+        })
     })
+}
+
+/// Bytes of an OCTET STRING IE (a `List` of `U8` entries), or None when
+/// the IE has any other shape.
+fn octet_string_bytes(ie: &crate::decoded_ie::DecodedIe) -> Option<Vec<u8>> {
+    ie_children(ie)?
+        .iter()
+        .map(|e| match e.value {
+            IeValue::U8 { value } => Some(value),
+            _ => None,
+        })
+        .collect()
 }
 
 fn build_nas_details(
@@ -536,6 +619,107 @@ mod tests {
         assert_eq!(ev.kind, EventKind::LteRrcConnectionReconfiguration);
         assert_eq!(ev.rat, Rat::Lte);
         assert!(ev.summary.contains("rrcConnectionReconfiguration"));
+    }
+
+    fn ie(name: &str, value: IeValue) -> DecodedIe {
+        DecodedIe { iei: None, name: name.into(), value, raw_hex: String::new() }
+    }
+
+    /// Shape of a Hampi-walked LTE DL-DCCH RRCConnectionReconfiguration:
+    /// root → message → C1 → RrcConnectionReconfiguration → … → r8 IEs,
+    /// with `mobility_control_info` either present or `null` (Unknown).
+    fn lte_reconfig_tree(mobility: IeValue) -> Vec<DecodedIe> {
+        let r8 = ie("RrcConnectionReconfiguration_r8", IeValue::List {
+            entries: vec![
+                ie("meas_config", IeValue::Unknown),
+                ie("mobility_control_info", mobility),
+            ],
+        });
+        let msg = ie("RrcConnectionReconfiguration", IeValue::List {
+            entries: vec![
+                ie("rrc_transaction_identifier", IeValue::U8 { value: 1 }),
+                ie("critical_extensions", IeValue::List {
+                    entries: vec![ie("C1", IeValue::List { entries: vec![r8] })],
+                }),
+            ],
+        });
+        vec![ie("LTE DL-DCCH-Message", IeValue::List {
+            entries: vec![ie("message", IeValue::List {
+                entries: vec![ie("C1", IeValue::List { entries: vec![msg] })],
+            })],
+        })]
+    }
+
+    fn lte_dl_dcch(ies: Vec<DecodedIe>) -> CellularEvent {
+        recognise(&mk_record(Decoded::LteRrcOta {
+            channel: "DL_DCCH".into(),
+            earfcn: 1850,
+            pci: 211,
+            sfn: 100,
+            rrc_rel_maj: 15,
+            rrc_rel_min: 2,
+            pdu_hex: "".into(),
+            ies,
+            encrypted: false,
+        })).unwrap()
+    }
+
+    #[test]
+    fn lte_rrc_kind_from_hampi_tree() {
+        let ev = lte_dl_dcch(lte_reconfig_tree(IeValue::Unknown));
+        assert_eq!(ev.kind, EventKind::LteRrcConnectionReconfiguration);
+        assert!(ev.summary.contains("rrcConnectionReconfiguration"), "summary={}", ev.summary);
+    }
+
+    #[test]
+    fn lte_reconfig_with_mobility_control_info_is_handover() {
+        let mobility = IeValue::List {
+            entries: vec![ie("target_phys_cell_id", IeValue::U16 { value: 301 })],
+        };
+        let ev = lte_dl_dcch(lte_reconfig_tree(mobility));
+        assert_eq!(ev.details.get("handover"), Some(&serde_json::Value::Bool(true)));
+    }
+
+    #[test]
+    fn lte_reconfig_with_null_mobility_control_info_is_not_handover() {
+        let ev = lte_dl_dcch(lte_reconfig_tree(IeValue::Unknown));
+        assert!(ev.details.get("handover").is_none());
+    }
+
+    #[test]
+    fn nr_rrc_kind_from_real_hampi_decode() {
+        // Minimal NR DL-DCCH rrcReconfiguration that hampi fully decodes
+        // (see asn1::tests::nr_full_hampi_decode_emits_tree_for_minimal_reconfig).
+        let ies = crate::diag_rrc::asn1::nr_dl_dcch_to_ies(&[0x00, 0x00]);
+        let ev = recognise(&mk_record(Decoded::Nr5gRrcOta {
+            channel: "DL_DCCH".into(),
+            nr_arfcn: 627264,
+            pci: 776,
+            sfn: 0,
+            nr_cell_id: 0,
+            rrc_rel_maj: 15,
+            rrc_rel_min: 2,
+            pdu_hex: "00 00".into(),
+            ies,
+            encrypted: false,
+        })).unwrap();
+        assert_eq!(ev.kind, EventKind::NrRrcReconfiguration);
+        // No masterCellGroup → no reconfigurationWithSync → not a handover.
+        assert!(ev.details.get("handover").is_none());
+    }
+
+    #[test]
+    fn nr_cell_group_bytes_reassembled_from_octet_string_ie() {
+        let cg = ie("master_cell_group", IeValue::List {
+            entries: vec![
+                ie("[0]", IeValue::U8 { value: 0xAB }),
+                ie("[1]", IeValue::U8 { value: 0x01 }),
+            ],
+        });
+        assert_eq!(octet_string_bytes(&cg), Some(vec![0xAB, 0x01]));
+        assert_eq!(octet_string_bytes(&ie("master_cell_group", IeValue::Unknown)), None);
+        // Garbage that isn't a CellGroupConfig never counts as a handover.
+        assert!(!nr_reconfiguration_is_handover(&[cg]));
     }
 
     #[test]

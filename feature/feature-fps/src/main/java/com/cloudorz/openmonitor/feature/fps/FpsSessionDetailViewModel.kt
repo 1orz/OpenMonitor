@@ -18,6 +18,7 @@ import com.cloudorz.openmonitor.core.data.datasource.SocDatabase
 import com.cloudorz.openmonitor.core.data.repository.FpsRepository
 import com.cloudorz.openmonitor.core.model.fps.FpsFrameRecord
 import com.cloudorz.openmonitor.core.model.fps.FpsWatchSession
+import com.cloudorz.openmonitor.core.model.fps.SessionTimelineEvent
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,6 +49,8 @@ data class FpsSessionDetailState(
     val loading: Boolean = true,
     val deviceInfo: SessionDeviceInfo? = null,
     val cpuClusters: List<CpuClusterInfo> = emptyList(),
+    /** Cellular / system events captured during the recording, oldest first. */
+    val timelineEvents: List<SessionTimelineEvent> = emptyList(),
 )
 
 @HiltViewModel
@@ -125,6 +128,13 @@ class FpsSessionDetailViewModel @Inject constructor(
                 .catch { e -> Log.w("OM-FpsDetailVM", "frames flow error", e) }
                 .collect { records ->
                     _state.value = _state.value.copy(records = records, loading = false)
+                }
+        }
+        viewModelScope.launch {
+            fpsRepository.getTimelineEvents(sessionId)
+                .catch { e -> Log.w("OM-FpsDetailVM", "timeline flow error", e) }
+                .collect { events ->
+                    _state.value = _state.value.copy(timelineEvents = events)
                 }
         }
     }

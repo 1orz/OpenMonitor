@@ -5,11 +5,14 @@ import com.cloudorz.openmonitor.core.data.pollingFlow
 import com.cloudorz.openmonitor.core.database.dao.FpsSessionDao
 import com.cloudorz.openmonitor.core.database.entity.FpsFrameDataEntity
 import com.cloudorz.openmonitor.core.database.entity.FpsSessionEntity
+import com.cloudorz.openmonitor.core.database.entity.FpsSessionEventEntity
 import com.cloudorz.openmonitor.core.database.entity.FpsThreadSampleEntity
 import com.cloudorz.openmonitor.core.model.fps.FpsData
 import com.cloudorz.openmonitor.core.model.fps.FpsFrameRecord
 import com.cloudorz.openmonitor.core.model.fps.FpsThreadSample
 import com.cloudorz.openmonitor.core.model.fps.FpsWatchSession
+import com.cloudorz.openmonitor.core.model.fps.SessionEventCategory
+import com.cloudorz.openmonitor.core.model.fps.SessionTimelineEvent
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.util.Locale
@@ -167,6 +170,32 @@ class FpsRepository @Inject constructor(
                 cpuPct = it.cpuPctX10 / 10.0,
             )
         }
+
+    suspend fun appendTimelineEvent(sessionId: Long, event: SessionTimelineEvent) {
+        fpsSessionDao.insertSessionEvent(
+            FpsSessionEventEntity(
+                sessionId = sessionId,
+                timestamp = event.timestamp,
+                category = event.category.storageName,
+                kind = event.kind,
+                label = event.label,
+                detail = event.detail,
+            )
+        )
+    }
+
+    fun getTimelineEvents(sessionId: Long): Flow<List<SessionTimelineEvent>> =
+        fpsSessionDao.getSessionEvents(sessionId).map { entities ->
+            entities.map { it.toTimelineEvent() }
+        }
+
+    private fun FpsSessionEventEntity.toTimelineEvent() = SessionTimelineEvent(
+        timestamp = timestamp,
+        category = SessionEventCategory.fromStorage(category),
+        kind = kind,
+        label = label,
+        detail = detail,
+    )
 
     private fun FpsSessionEntity.toModel() = FpsWatchSession(
         sessionId = sessionId.toString(),
