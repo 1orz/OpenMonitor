@@ -70,6 +70,7 @@ import androidx.navigation3.ui.NavDisplay
 import com.cloudorz.openmonitor.core.common.PermissionManager
 import com.cloudorz.openmonitor.core.common.PrivilegeMode
 import com.cloudorz.openmonitor.core.data.ipc.DaemonClient
+import com.cloudorz.openmonitor.core.data.ipc.DaemonInterest
 import com.cloudorz.openmonitor.core.data.ipc.MonitorLauncher
 import com.cloudorz.openmonitor.core.data.repository.BatteryRepository
 import com.cloudorz.openmonitor.data.repository.ThemeSettingsRepository
@@ -170,6 +171,19 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    // While the UI is visible it may show any metric, so it declares interest
+    // in every daemon subsystem; once hidden it withdraws, leaving only what
+    // the floating overlays declared (or the "everything" default).
+    override fun onStart() {
+        super.onStart()
+        daemonClient.setInterest(DaemonInterest.OWNER_UI, DaemonInterest.ALL)
+    }
+
+    override fun onStop() {
+        daemonClient.setInterest(DaemonInterest.OWNER_UI, null)
+        super.onStop()
     }
 }
 
