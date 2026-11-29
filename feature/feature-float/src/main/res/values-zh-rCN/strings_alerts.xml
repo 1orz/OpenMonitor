@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="alert_settings_desc">警报仅在悬浮窗监控运行时检测，并以通知形式发送（请允许 OpenMonitor 发送通知）。每条规则触发一次后，需等读数恢复且冷却时间结束才会再次提醒。</string>
+    <string name="alert_settings_enable">启用警报</string>
+    <string name="alert_rule_battery_temp_title">电池温度</string>
+    <string name="alert_rule_battery_temp_desc">电池温度达到该值时提醒</string>
+    <string name="alert_rule_cpu_temp_title">CPU / SoC 温度</string>
+    <string name="alert_rule_cpu_temp_desc">CPU 温度达到该值时提醒</string>
+    <string name="alert_rule_cpu_temp_basic_hint">需要 Root、Shizuku 或 ADB 模式；基础模式通常无法读取 CPU 温度，可改用系统温控状态规则。</string>
+    <string name="alert_rule_cpu_throttled_title">CPU 降频</string>
+    <string name="alert_rule_cpu_throttled_desc">任一 CPU 簇的最高频率被限制到低于硬件上限的该比例时提醒</string>
+    <string name="alert_rule_battery_low_title">低电量</string>
+    <string name="alert_rule_battery_low_desc">未充电且电量降至该值时提醒</string>
+    <string name="alert_rule_battery_low_gaming_only">仅在游戏时</string>
+    <string name="alert_rule_thermal_status_title">系统温控状态</string>
+    <string name="alert_rule_thermal_status_desc">Android 报告达到或超过该温控等级时提醒（所有模式可用）</string>
+    <string name="alert_rule_thermal_headroom_title">温控余量</string>
+    <string name="alert_rule_thermal_headroom_desc">预测温控余量达到严重限制的该比例时提醒（Android 11+）</string>
+    <string name="alert_value_celsius">%1$d ℃</string>
+    <string name="alert_value_cap_below">低于 %1$d%%</string>
+    <string name="alert_value_at_most_percent">≤ %1$d%%</string>
+    <string name="alert_value_at_least_level">≥ %1$s</string>
+    <string name="alert_value_percent">%1$d%%</string>
+    <string name="alert_cooldown_title">重复提醒冷却</string>
+    <string name="alert_cooldown_value">%1$d 分钟</string>
+    <string name="alert_overlay_flash_title">屏幕边缘闪烁</string>
+    <string name="alert_overlay_flash_desc">触发警报时在屏幕上短暂闪烁红色边框（需要悬浮窗权限）</string>
+    <string name="alert_perm_notifications_missing">OpenMonitor 的通知已关闭，告警无法显示。</string>
+    <string name="alert_perm_overlay_missing">缺少悬浮窗权限，无法闪烁屏幕边缘。</string>
+    <string name="alert_perm_open_settings">打开设置</string>
+    <string name="alert_perm_grant">授权</string>
+</resources>

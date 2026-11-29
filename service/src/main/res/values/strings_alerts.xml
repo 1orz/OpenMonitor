@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="alert_channel_name">Thermal &amp; battery alerts</string>
+    <string name="alert_channel_desc">Warnings for high temperature, CPU throttling and low battery while monitoring is running</string>
+    <string name="alert_title_battery_temp">Battery is hot</string>
+    <string name="alert_text_battery_temp">Battery %1$s℃ (limit %2$s℃)</string>
+    <string name="alert_title_cpu_temp">CPU is hot</string>
+    <string name="alert_text_cpu_temp">CPU %1$s℃ (limit %2$s℃)</string>
+    <string name="alert_title_cpu_throttled">CPU throttled</string>
+    <string name="alert_text_cpu_throttled">Max CPU frequency capped at %1$s%% of the hardware maximum</string>
+    <string name="alert_title_battery_low">Battery low</string>
+    <string name="alert_text_battery_low">Battery at %1$s%% (limit %2$s%%)</string>
+    <string name="alert_title_thermal_status">Thermal throttling</string>
+    <string name="alert_text_thermal_status">System thermal status: %1$s</string>
+    <string name="alert_title_thermal_headroom">Approaching thermal limit</string>
+    <string name="alert_text_thermal_headroom">Thermal headroom at %1$s%% of severe throttling (limit %2$s%%)</string>
+    <string name="alert_thermal_level_none">None</string>
+    <string name="alert_thermal_level_light">Light</string>
+    <string name="alert_thermal_level_moderate">Moderate</string>
+    <string name="alert_thermal_level_severe">Severe</string>
+    <string name="alert_thermal_level_critical">Critical</string>
+    <string name="alert_thermal_level_emergency">Emergency</string>
+    <string name="alert_thermal_level_shutdown">Shutdown</string>
+</resources>

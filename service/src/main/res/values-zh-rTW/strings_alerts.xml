@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="alert_channel_name">溫度與電量警報</string>
+    <string name="alert_channel_desc">監控執行期間的高溫、CPU 降頻及低電量提醒</string>
+    <string name="alert_title_battery_temp">電池溫度過高</string>
+    <string name="alert_text_battery_temp">電池 %1$s℃（閾值 %2$s℃）</string>
+    <string name="alert_title_cpu_temp">CPU 溫度過高</string>
+    <string name="alert_text_cpu_temp">CPU %1$s℃（閾值 %2$s℃）</string>
+    <string name="alert_title_cpu_throttled">CPU 已降頻</string>
+    <string name="alert_text_cpu_throttled">CPU 最高頻率被限制在硬體上限的 %1$s%%</string>
+    <string name="alert_title_battery_low">電量不足</string>
+    <string name="alert_text_battery_low">電量 %1$s%%（閾值 %2$s%%）</string>
+    <string name="alert_title_thermal_status">系統溫控限制</string>
+    <string name="alert_text_thermal_status">系統溫控狀態：%1$s</string>
+    <string name="alert_title_thermal_headroom">即將觸發溫控</string>
+    <string name="alert_text_thermal_headroom">溫控餘量已達嚴重限制的 %1$s%%（閾值 %2$s%%）</string>
+    <string name="alert_thermal_level_none">無</string>
+    <string name="alert_thermal_level_light">輕度</string>
+    <string name="alert_thermal_level_moderate">中度</string>
+    <string name="alert_thermal_level_severe">嚴重</string>
+    <string name="alert_thermal_level_critical">危急</string>
+    <string name="alert_thermal_level_emergency">緊急</string>
+    <string name="alert_thermal_level_shutdown">關機</string>
+</resources>

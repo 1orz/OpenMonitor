@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="alert_channel_name">温度・バッテリー警告</string>
+    <string name="alert_channel_desc">モニター実行中の高温、CPU スロットリング、バッテリー残量低下の警告</string>
+    <string name="alert_title_battery_temp">バッテリーが高温です</string>
+    <string name="alert_text_battery_temp">バッテリー %1$s℃（しきい値 %2$s℃）</string>
+    <string name="alert_title_cpu_temp">CPU が高温です</string>
+    <string name="alert_text_cpu_temp">CPU %1$s℃（しきい値 %2$s℃）</string>
+    <string name="alert_title_cpu_throttled">CPU スロットリング</string>
+    <string name="alert_text_cpu_throttled">CPU 最大周波数がハードウェア上限の %1$s%% に制限されています</string>
+    <string name="alert_title_battery_low">バッテリー残量低下</string>
+    <string name="alert_text_battery_low">残量 %1$s%%（しきい値 %2$s%%）</string>
+    <string name="alert_title_thermal_status">サーマルスロットリング</string>
+    <string name="alert_text_thermal_status">システムの温度状態：%1$s</string>
+    <string name="alert_title_thermal_headroom">温度制限が近づいています</string>
+    <string name="alert_text_thermal_headroom">サーマルヘッドルームが重度制限の %1$s%% に到達（しきい値 %2$s%%）</string>
+    <string name="alert_thermal_level_none">なし</string>
+    <string name="alert_thermal_level_light">軽度</string>
+    <string name="alert_thermal_level_moderate">中程度</string>
+    <string name="alert_thermal_level_severe">重度</string>
+    <string name="alert_thermal_level_critical">危険</string>
+    <string name="alert_thermal_level_emergency">緊急</string>
+    <string name="alert_thermal_level_shutdown">シャットダウン</string>
+</resources>

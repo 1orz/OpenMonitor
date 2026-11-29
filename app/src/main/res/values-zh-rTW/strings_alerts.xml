@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="feature_alerts">溫度與電量警報</string>
+    <string name="nav_alert_settings">溫度與電量警報</string>
+</resources>

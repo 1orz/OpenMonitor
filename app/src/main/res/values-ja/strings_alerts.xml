@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="feature_alerts">温度・バッテリー警告</string>
+    <string name="nav_alert_settings">温度・バッテリー警告</string>
+</resources>

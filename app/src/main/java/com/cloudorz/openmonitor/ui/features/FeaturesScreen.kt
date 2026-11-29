@@ -16,6 +16,7 @@ import androidx.compose.material.icons.outlined.BatteryStd
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.SignalCellularAlt
 import androidx.compose.material.icons.outlined.SwapVert
@@ -50,6 +51,7 @@ fun FeaturesScreen(
         add(FeatureItem(stringResource(R.string.feature_fps_recording), Icons.Outlined.Speed, Route.Fps))
         add(FeatureItem(stringResource(R.string.feature_process_monitor), Icons.Outlined.Memory, Route.Process))
         add(FeatureItem(stringResource(R.string.feature_float_monitor), Icons.Outlined.Layers, Route.FloatMonitor))
+        add(FeatureItem(stringResource(R.string.feature_alerts), Icons.Outlined.NotificationsActive, Route.AlertSettings))
         add(FeatureItem(stringResource(R.string.feature_network_monitor), Icons.Outlined.SwapVert, Route.Network))
         // Cellular Signal hosts Signaling + Events as sub-tabs since
         // 2026-05-17; we no longer surface them as separate top-level
