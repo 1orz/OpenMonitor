@@ -1,0 +1,7 @@
+{
+  "type": "auth_fail",
+  "code": "protocol",
+  "reason": "protocol version mismatch: peer=6 daemon=7",
+  "daemon_version": "0.2.0",
+  "git_commit": "abc1234"
+}

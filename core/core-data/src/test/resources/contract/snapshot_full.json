@@ -1,0 +1,153 @@
+{
+  "type": "snapshot",
+  "ts_ns": 123456789012345,
+  "cpu": {
+    "load": [
+      12,
+      34,
+      56,
+      78,
+      9,
+      10,
+      11,
+      100,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1
+    ],
+    "freq": [
+      1804,
+      1804,
+      1804,
+      1804,
+      2419,
+      2419,
+      2419,
+      3187,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1
+    ],
+    "temp_x10": 452,
+    "core_cycles_per_sec": [
+      900000000,
+      850000000,
+      800000000,
+      750000000,
+      1500000000,
+      1400000000,
+      1300000000,
+      2100000000,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1
+    ],
+    "cycle_source": 2
+  },
+  "gpu": {
+    "load": 37,
+    "freq": 680,
+    "temp_x10": 418
+  },
+  "mem": {
+    "total_mb": 11634,
+    "avail_mb": 5120,
+    "ddr_mbps": 6400,
+    "free_kb": 812345,
+    "buffers_kb": 4096,
+    "cached_kb": 3456789,
+    "swap_total_kb": 8388604,
+    "swap_free_kb": 6291456,
+    "swap_cached_kb": 65536
+  },
+  "zram": {
+    "orig_kb": 2097152,
+    "compr_kb": 524288,
+    "used_kb": 548864,
+    "limit_kb": 0,
+    "max_kb": 600000
+  },
+  "batt": {
+    "current_ma": -1234,
+    "voltage_mv": 4012,
+    "temp_x10": 315,
+    "capacity": 76,
+    "status": 3,
+    "current_raw": -1234000
+  },
+  "fps": {
+    "x100": 5994,
+    "jank": 2,
+    "big_jank": 1,
+    "layer": "SurfaceView[com.example.game/com.example.game.MainActivity]#0",
+    "render_w": 1920,
+    "render_h": 864,
+    "refresh_hz_x100": 12000,
+    "frame_time_avg_x100": 1668,
+    "frame_time_max_x100": 3333,
+    "frame_times_x100": [
+      1667,
+      1666,
+      3333,
+      1668
+    ]
+  },
+  "focus": {
+    "pkg": "com.example.game",
+    "user_id": 999,
+    "screen_on": true
+  },
+  "thermal": {
+    "zones": [
+      {
+        "name": "cpu-0-0-usr",
+        "kind": 1,
+        "temp_x10": 452
+      },
+      {
+        "name": "gpuss-0",
+        "kind": 2,
+        "temp_x10": 418
+      }
+    ]
+  },
+  "procs": {
+    "top": [
+      {
+        "pid": 4321,
+        "ppid": 1234,
+        "uid": 10234,
+        "name": "example.game",
+        "cmdline": "com.example.game",
+        "cpu_pct_x10": 875,
+        "rss_kb": 512000,
+        "state": "R"
+      }
+    ],
+    "threads_of": 4321,
+    "threads": [
+      {
+        "tid": 4330,
+        "name": "RenderThread",
+        "cpu_pct_x10": 312,
+        "last_cpu": 7,
+        "affinity": "0-7"
+      }
+    ]
+  }
+}

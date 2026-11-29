@@ -1,0 +1,117 @@
+{
+  "type": "snapshot",
+  "ts_ns": 0,
+  "cpu": {
+    "load": [
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1
+    ],
+    "freq": [
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1
+    ],
+    "temp_x10": -1,
+    "core_cycles_per_sec": [
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1
+    ],
+    "cycle_source": 0
+  },
+  "gpu": {
+    "load": -1,
+    "freq": -1,
+    "temp_x10": -1
+  },
+  "mem": {
+    "total_mb": -1,
+    "avail_mb": -1,
+    "ddr_mbps": -1,
+    "free_kb": -1,
+    "buffers_kb": -1,
+    "cached_kb": -1,
+    "swap_total_kb": -1,
+    "swap_free_kb": -1,
+    "swap_cached_kb": -1
+  },
+  "zram": {
+    "orig_kb": -1,
+    "compr_kb": -1,
+    "used_kb": -1,
+    "limit_kb": -1,
+    "max_kb": -1
+  },
+  "batt": {
+    "current_ma": 0,
+    "voltage_mv": 0,
+    "temp_x10": -1,
+    "capacity": -1,
+    "status": 0,
+    "current_raw": -9223372036854775808
+  },
+  "fps": {
+    "x100": 0,
+    "jank": 0,
+    "big_jank": 0,
+    "layer": "",
+    "render_w": -1,
+    "render_h": -1,
+    "refresh_hz_x100": -1,
+    "frame_time_avg_x100": -1,
+    "frame_time_max_x100": -1
+  },
+  "focus": {
+    "pkg": "",
+    "user_id": 0,
+    "screen_on": false
+  },
+  "thermal": {
+    "zones": []
+  },
+  "procs": {
+    "top": [],
+    "threads_of": 0,
+    "threads": []
+  }
+}

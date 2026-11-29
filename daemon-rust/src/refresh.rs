@@ -199,13 +199,31 @@ pub fn state() -> Result<Value, String> {
         modes.iter().find(|m| m.id == id).map(|m| (m.hz * 100.0).round() as i32)
     });
     let locked = LOCK.lock().map_err(|e| e.to_string())?.hz.or_else(inferred_lock);
-    Ok(json!({
-        "vendor": format!("{:?}", vendor()).to_lowercase(),
-        "current_hz_x100": current.unwrap_or(-1),
-        "rates": distinct_rates(&at_res),
-        "locked_hz": locked,
-        "ltpo": ltpo_enabled(),
-    }))
+    Ok(state_json(
+        &format!("{:?}", vendor()).to_lowercase(),
+        current.unwrap_or(-1),
+        &distinct_rates(&at_res),
+        locked,
+        ltpo_enabled(),
+    ))
+}
+
+/// Wire shape of the `refresh_rate_*` reply (app: `RefreshRateState.kt`).
+/// Split out of [`state`] so the contract test can pin it without a device.
+pub(crate) fn state_json(
+    vendor: &str,
+    current_hz_x100: i32,
+    rates: &[u32],
+    locked_hz: Option<u32>,
+    ltpo: Option<bool>,
+) -> Value {
+    json!({
+        "vendor": vendor,
+        "current_hz_x100": current_hz_x100,
+        "rates": rates,
+        "locked_hz": locked_hz,
+        "ltpo": ltpo,
+    })
 }
 
 /// A lock left by a previous daemon instance: `min == peak > 0`.

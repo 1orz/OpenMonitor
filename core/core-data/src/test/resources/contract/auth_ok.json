@@ -1,0 +1,10 @@
+{
+  "type": "auth_ok",
+  "version": 7,
+  "daemon_version": "0.2.0",
+  "git_commit": "abc1234",
+  "runner": "shell",
+  "launcher": "adb",
+  "pid": 4242,
+  "start_time_ms": 1700000000000
+}

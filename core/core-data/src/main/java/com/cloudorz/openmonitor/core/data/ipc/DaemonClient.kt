@@ -177,7 +177,7 @@ class DaemonClient @Inject constructor(
     private var wantProcTop = false
     private var wantThreadsPid = 0
 
-    private val json = Json { ignoreUnknownKeys = true; classDiscriminator = "type" }
+    private val json = DaemonWireJson
 
     private val _snapshots = MutableSharedFlow<DaemonSnapshot>(
         replay = 1,
@@ -1122,6 +1122,13 @@ class DaemonClient @Inject constructor(
 // =============================================================================
 // Wire-protocol types for non-snapshot frames (kotlinx.serialization)
 // =============================================================================
+
+/**
+ * Decoder for every daemon frame. Lenient so an older app keeps working
+ * against a daemon that grew fields; `DaemonContractTest` re-checks the
+ * shared fixtures with this config made strict.
+ */
+internal val DaemonWireJson = Json { ignoreUnknownKeys = true; classDiscriminator = "type" }
 
 @Serializable
 sealed class DaemonFrame {

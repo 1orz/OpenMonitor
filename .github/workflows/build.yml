@@ -10,6 +10,51 @@ permissions:
   contents: read
 
 jobs:
+  # Host-side checks for the Rust daemon. Runs in parallel with the APK
+  # build; it needs neither the NDK nor cargo-ndk.
+  daemon:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: daemon-rust
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache Cargo
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            daemon-rust/target/
+          key: cargo-host-${{ runner.os }}-${{ hashFiles('daemon-rust/Cargo.lock') }}
+          restore-keys: cargo-host-${{ runner.os }}-
+
+      # The crate was never rustfmt'd and a mass reformat would conflict
+      # with every in-flight branch, so this only reports for now.
+      - name: Rustfmt (advisory)
+        continue-on-error: true
+        run: cargo fmt --check
+
+      # The crate was never clippy-clean either: only the correctness and
+      # suspicious groups fail the job; everything else stays a warning.
+      - name: Clippy
+        run: cargo clippy --lib -- -D clippy::correctness -D clippy::suspicious
+
+      # Includes the app <-> daemon contract tests (src/ipc/contract_tests.rs),
+      # which read the shared fixtures under
+      # core/core-data/src/test/resources/contract/.
+      - name: Daemon unit tests
+        run: cargo test --lib
+
   build:
     runs-on: ubuntu-latest
 
@@ -47,10 +92,6 @@ jobs:
             daemon-rust/target/
           key: cargo-${{ runner.os }}-${{ hashFiles('daemon-rust/Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
-
-      - name: Daemon unit tests
-        working-directory: daemon-rust
-        run: cargo test --lib
 
       # Debug builds need no secrets (fork PRs don't get any): they are signed
       # with the default debug keystore, whose certificate digest the Gradle
